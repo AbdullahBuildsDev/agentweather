@@ -26,7 +26,8 @@ re-training.
 | Automation | `.github/workflows/` |
 | Dashboard | `dashboard/` |
 
-See [`docs/`](docs/) for the full project brief and a plain-language explainer.
+See [`docs/PLAN.md`](docs/PLAN.md) for the action plan and [`docs/PROGRESS.md`](docs/PROGRESS.md)
+for daily progress. The project brief and a plain-language explainer are in [`docs/`](docs/).
 
 ## Tech stack
 

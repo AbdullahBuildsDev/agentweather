@@ -1,0 +1,121 @@
+# Action plan
+
+The working plan for AgentWeather. It is the single reference for scope, data
+rules, build order and progress, written so any contributor can pick up the work.
+
+## Goal
+
+Forecast six weather and air-quality metrics 24 hours ahead for **Islamabad and
+Lahore**, on an automated serverless stack, with an agent layer that forecasts,
+alerts, reports and monitors drift. Submission is the repository plus a deployed
+dashboard and a written report.
+
+## Cities
+
+Two cities, processed independently. Rows are keyed by `city`; each city gets its
+own models. Adding a city is a single entry in `config/settings.py`.
+
+| City | Latitude | Longitude |
+|------|----------|-----------|
+| Islamabad | 33.6844 | 73.0479 |
+| Lahore | 31.5204 | 74.3587 |
+
+## Metrics and data sources
+
+All data from Open-Meteo. Each metric has one fixed primary source and a fixed
+backup order, used identically in backfill and the hourly job. Sources are never
+swapped silently; the origin of every value is stored on the row.
+
+| Metric | Primary | Backup | Field |
+|--------|---------|--------|-------|
+| Temperature | Historical Weather (ERA5) | Historical Forecast | `temperature_2m` |
+| Precipitation (mm) | Historical Weather (ERA5) | Historical Forecast | `precipitation` |
+| Precipitation probability | Historical Forecast | — | `precipitation_probability` |
+| Humidity | Historical Weather (ERA5) | Historical Forecast | `relative_humidity_2m` |
+| UV index | Historical Forecast | — | `uv_index` |
+| Wind speed | Historical Weather (ERA5) | Historical Forecast | `wind_speed_10m` |
+| Wind direction | Historical Weather (ERA5) | Historical Forecast | `wind_direction_10m` |
+| AQI | Historical Air Quality | — | `us_aqi` |
+
+UV index and precipitation probability come from the Historical Forecast API
+because they can be empty in the ERA5 archive.
+
+## Data handling rules
+
+- **No silent source switching.** A backup is used only when the primary is down,
+  and the row is flagged. The same rule applies every time.
+- **Provenance and quality.** Every row stores `source` and `anomaly_flag`.
+- **Imputation.** Short gap: forward-fill a few hours from already-known values.
+  Long outage or a value that fails validation: keep the row, set `anomaly_flag`,
+  leave the gap empty, and record the outage in the drift log.
+- **No leakage.** Impute from past values only; fit scalers on the training split
+  only; no rolling window that includes the target hour.
+- **Circular features** (wind direction, hour, month) are encoded as sin/cos.
+
+## Pipeline
+
+`Collect -> Prepare -> Store -> Learn -> Act`, with a drift monitor looping back
+to re-training.
+
+- **Collect** (`data/`): hourly fetch from the pinned sources, raw response stored.
+- **Prepare** (`features/`): fuse, align to UTC hourly, impute, engineer features
+  (calendar, lags 1h/3h/24h, rolling mean/std, rate of change).
+- **Store** (`store/`): Hopsworks feature groups — raw, training, live, forecasts.
+- **Learn** (`models/`, `pipelines/training_pipeline.py`): build targets by shifting
+  24h; train statistical (SARIMAX/Prophet), classical ML (Ridge/Random Forest) and
+  deep learning (LSTM); evaluate on a time-based split with RMSE, MAE, R² per metric
+  per city; keep the best in the registry only if it beats validation.
+- **Act** (`agents/`): four LangGraph nodes over one shared state.
+  - Forecast — hourly, all six metrics.
+  - Alert — fixed hazard rules for public, sensitive groups, outdoor workers.
+  - Weather report — news-style summary from forecasts and alerts.
+  - Drift — data drift (PSI/KS) and model drift (rolling error vs validation).
+
+Every model must beat the naive baseline (value from 24 hours ago).
+
+## Automation
+
+GitHub Actions: feature pipeline hourly, training daily and on drift. Secrets hold
+the API keys; they are never committed.
+
+## Dashboard
+
+Streamlit on a free host: per-city 24h forecasts, the news-style report, an agent
+activity panel with alerts, EDA and SHAP/LIME explanations, drift events, and failed
+agent calls.
+
+## Operational notes
+
+- Hopsworks free tier resets in January. Keep a local copy of the best models and
+  buffer new rows locally while the quota is used up, then sync on reset so the
+  dashboard keeps forecasting throughout.
+
+## Timeline
+
+Window: ~19 Dec 2026 to ~8 Jan 2027 (20 days). Build to 100% in 7–8 days, then the
+system runs live (daily collection and forecasting) while we watch for and resolve
+ambiguities. Live collection is enabled early so real hourly history accumulates
+during the build.
+
+| Day | Focus |
+|-----|-------|
+| 1 | Data layer; start backfill; enable hourly collection |
+| 2 | Full backfill (~3 years, both cities); EDA |
+| 3 | Feature engineering (no leakage) |
+| 4 | Feature store + models (baseline + three families) + evaluation |
+| 5 | Model registry; explainability (SHAP/LIME) |
+| 6 | Agents: forecast, alert, drift; logging |
+| 7 | Report agent; LangGraph graph; automation wiring |
+| 8 | Dashboard + deploy; report polish |
+| 9–20 | Live running, monitoring, fixes, improvements |
+
+## Conventions
+
+Industry-standard Python 3.11: PEP 8, `ruff`-clean, type hints on public functions,
+concise docstrings, small single-purpose functions, explicit error handling, tests
+with `pytest`. Comments only where intent is non-obvious. Commits are small, daily,
+and describe what changed.
+
+## Progress
+
+Tracked in [`PROGRESS.md`](PROGRESS.md), updated with each day's commits.
