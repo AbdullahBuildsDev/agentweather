@@ -1,0 +1,30 @@
+# Core
+pandas
+numpy
+python-dotenv
+requests
+
+# ML
+scikit-learn
+statsmodels
+prophet
+tensorflow
+
+# Feature store & registry
+hopsworks
+
+# Agents & LLM
+langgraph
+groq
+
+# Explainability
+shap
+lime
+
+# Dashboard
+streamlit
+plotly
+
+# Dev / tests
+pytest
+ruff
