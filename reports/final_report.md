@@ -36,7 +36,10 @@ per-city scores vs the naive baseline (value from 24 hours ago)._
 
 ## 4. Issues and fixes
 
-_TODO._
+- `precipitation_probability` from the Historical Forecast API is empty for roughly
+  the earliest 12% of the 3-year window. It is imputed with the documented strategy
+  and flagged; the metric is otherwise complete. All other metrics backfilled with no
+  gaps for both cities (26,328 hourly rows each, 2023-12 to 2026-12).
 
 ## 5. Agent performance
 

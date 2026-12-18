@@ -11,6 +11,7 @@ job. This mapping is documented in the project report.
 """
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -88,3 +89,12 @@ FG_RAW = "raw_observations"
 FG_TRAINING = "training_features"
 FG_LIVE = "live_features"
 FG_FORECASTS = "forecasts"
+
+# --- Local storage (buffer before the feature store) --------------------------
+DATA_DIR = Path("data")
+RAW_DIR = DATA_DIR / "raw"
+PROCESSED_DIR = DATA_DIR / "processed"
+
+# History to pull for backfill, and the archive's publishing lag.
+BACKFILL_YEARS = 3
+ARCHIVE_LAG_DAYS = 5
