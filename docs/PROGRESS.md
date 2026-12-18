@@ -13,7 +13,7 @@ A short daily log of what was done and how far the project has come. See
 | Plan & docs | Done |
 | Data layer (fetch) | Done (history) |
 | Backfill | Done (local Parquet) |
-| EDA | Not started |
+| EDA | Done |
 | Feature engineering | Not started |
 | Feature store | Not started |
 | Models + evaluation | Not started |
@@ -47,3 +47,13 @@ A short daily log of what was done and how far the project has come. See
   historical forecast source lacks it that far back). Handled in imputation and noted
   in the report.
 - Next: EDA on each metric, then feature engineering.
+
+### 2026-12-19 — Day 2 (EDA)
+- Reusable analysis module (`analysis/eda.py`): summary stats, missing report, hourly
+  and monthly profiles, correlations — shared by the notebook and the dashboard.
+- EDA notebook (`notebooks/01_eda.ipynb`).
+- Findings: Lahore is more polluted (mean AQI 154 vs 113; winter peaks ~540). Clear AQI
+  seasonality (high Nov–Jan, low Mar–Apr). Temperature correlates with UV (0.55) and
+  inversely with humidity (−0.34). AQI shows weak correlation with every weather metric,
+  so it is likely the hardest of the six to forecast.
+- Next: feature engineering (lags, rolling, sin/cos, targets) with no leakage.
