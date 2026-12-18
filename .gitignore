@@ -25,6 +25,3 @@ models/artifacts/
 .vscode/
 .idea/
 
-# Local-only working notes (never published)
-CLAUDE.md
-.claude/
