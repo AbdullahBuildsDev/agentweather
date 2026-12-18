@@ -15,8 +15,8 @@ A short daily log of what was done and how far the project has come. See
 | Backfill | Done (local Parquet) |
 | EDA | Done |
 | Feature engineering | Done |
+| Models + evaluation | Done (baseline + classical) |
 | Feature store | Not started |
-| Models + evaluation | Not started |
 | Explainability | Not started |
 | Agents | Not started |
 | Automation (Actions wired) | Not started |
@@ -69,3 +69,17 @@ A short daily log of what was done and how far the project has come. See
   rows have no target). 7 feature tests pass (lag, rolling, target shift, sin/cos range,
   alignment, range-flagging).
 - Next: feature store (Hopsworks groups + local cache) and models.
+
+### 2026-12-19 — Day 3 (models + evaluation)
+- `dataset`: time-based split (oldest train / newest test, never shuffled), feature
+  selection, (X, y) builder.
+- `baseline`: naive 24h persistence — the bar every model must beat.
+- `classical`: Ridge and Random Forest as pipelines (median imputer + scaler fitted on
+  train only, so no leakage).
+- `evaluate`: RMSE, MAE, R2.
+- `training_pipeline`: per city and metric, scores the baseline and both models, saves the
+  best winner, writes `reports/model_metrics.csv` and `reports/model_metrics.md`.
+- Result: **best model beats the naive baseline on 16/16 city-metric targets.** Temperature
+  and UV index forecast strongly (R2 ~0.92-0.96); precipitation and wind direction are hard
+  but still improve on persistence. 5 model tests pass.
+- Next: feature store (Hopsworks) and model registry (champion/challenger), then explainability.

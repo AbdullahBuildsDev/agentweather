@@ -98,3 +98,10 @@ PROCESSED_DIR = DATA_DIR / "processed"
 # History to pull for backfill, and the archive's publishing lag.
 BACKFILL_YEARS = 3
 ARCHIVE_LAG_DAYS = 5
+
+# --- Modeling -----------------------------------------------------------------
+# Fraction of the most recent rows held out for evaluation (time-based, not random).
+TEST_FRACTION = 0.2
+RANDOM_STATE = 42
+MODELS_DIR = Path("models/artifacts")
+REPORTS_DIR = Path("reports")
