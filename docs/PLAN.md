@@ -52,6 +52,25 @@ because they can be empty in the ERA5 archive.
   only; no rolling window that includes the target hour.
 - **Circular features** (wind direction, hour, month) are encoded as sin/cos.
 
+## Reliability: one verified fallback, never wrong data
+
+Every component has one primary and one proven fallback. If both fail, the value is
+left empty and flagged — it is never invented, guessed, or filled with wrong data.
+"Fail loud, not wrong": a visible gap is safer than a wrong value passing as correct.
+
+| Component | Primary | Verified fallback | Both fail |
+|-----------|---------|-------------------|-----------|
+| Data source | pinned source per metric | one fixed backup per metric | NaN + `anomaly_flag`, `source` kept |
+| Imputation | past-only short-gap fill | — | gap stays empty + flagged |
+| Feature store | Hopsworks | local Parquet cache | stop + freshness flag |
+| Models | champion (validation-proven) | naive 24h baseline | baseline + flag, no garbage prediction |
+| LLM (agents) | `gpt-oss-120b` | `gpt-oss-20b` | "unavailable"; numbers never invented |
+
+A challenger replaces the champion only if it beats both the champion and the naive
+baseline on the time-based split. Every row and prediction carries provenance
+(`source`), quality (`anomaly_flag`) and a timestamp, so stale or shaky data cannot
+pass as good.
+
 ## Pipeline
 
 `Collect -> Prepare -> Store -> Learn -> Act`, with a drift monitor looping back
