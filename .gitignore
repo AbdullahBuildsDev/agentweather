@@ -24,3 +24,7 @@ models/artifacts/
 .DS_Store
 .vscode/
 .idea/
+
+# Local-only working notes (never published)
+CLAUDE.md
+.claude/

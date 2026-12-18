@@ -1,21 +1,50 @@
 # AgentWeather — Final Report
 
-_To be completed as the project progresses._
+_Work in progress; filled in as the project develops._
 
 ## 1. Data sources
-- Open-Meteo (primary): live + historical weather and air quality.
-- AQICN (secondary): real-time AQI.
+
+All data comes from Open-Meteo. Each metric is pinned to one primary source with a
+fixed backup order, used identically in the historical backfill and the hourly job.
+Sources are never swapped silently; the origin of every value is stored on the row.
+
+| Metric | Primary source | Backup | API field |
+|--------|----------------|--------|-----------|
+| Temperature | Historical Weather (ERA5) | Historical Forecast | `temperature_2m` |
+| Precipitation (mm) | Historical Weather (ERA5) | Historical Forecast | `precipitation` |
+| Precipitation probability | Historical Forecast | — | `precipitation_probability` |
+| Humidity | Historical Weather (ERA5) | Historical Forecast | `relative_humidity_2m` |
+| UV index | Historical Forecast | — | `uv_index` |
+| Wind speed | Historical Weather (ERA5) | Historical Forecast | `wind_speed_10m` |
+| Wind direction | Historical Weather (ERA5) | Historical Forecast | `wind_direction_10m` |
+| AQI | Historical Air Quality | — | `us_aqi` |
+
+UV index and precipitation probability are taken from the Historical Forecast API
+because they can be empty in the ERA5 archive. Cities: Islamabad and Lahore.
 
 ## 2. Imputation strategy
-_TODO._
+
+- Short gap: forward-fill a few hours using only already-known values.
+- Long outage or a value that fails validation: keep the row, set `anomaly_flag`,
+  leave the gap empty, and record the outage in the drift log.
+- A backup source is used only when the primary is down, and the row is marked.
 
 ## 3. Model choices
-_TODO: statistical (SARIMAX/Prophet), classical ML (Ridge/RF), deep learning (LSTM); scores vs naive baseline._
+
+_TODO: statistical (SARIMAX/Prophet), classical ML (Ridge/RF), deep learning (LSTM);
+per-city scores vs the naive baseline (value from 24 hours ago)._
 
 ## 4. Issues and fixes
+
 _TODO._
 
 ## 5. Agent performance
+
 - Alert quality — _TODO_
 - Drift detection — _TODO_
 - LLM call failures — _TODO_
+
+## 6. Operational notes
+
+- Hopsworks free tier resets in January; best models and buffered rows are cached
+  locally so the dashboard keeps forecasting while the quota is used up, then synced.

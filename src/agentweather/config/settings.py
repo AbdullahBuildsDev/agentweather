@@ -1,48 +1,89 @@
-"""Project settings: cities, forecast horizon, drift thresholds, store names.
+"""Project settings: cities, metrics, data-source mapping and thresholds.
 
-AgentWeather runs for MORE THAN ONE city. Each city is processed independently:
+AgentWeather runs for more than one city. Each city is processed independently:
 the same pipeline runs per city, rows are keyed by ``city`` in the feature store,
-and each city gets its own models. Add a city here and the rest of the pipeline
-picks it up.
+and every city gets its own models.
+
+Data sources are fixed, never swapped silently. ERA5, the forecast reanalysis and
+the air-quality model are different products, so each metric is pinned to one
+primary source with an explicit backup order used in both backfill and the hourly
+job. This mapping is documented in the project report.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
 class City:
-    key: str          # short id used as the store key, e.g. "islamabad"
-    name: str         # display name, e.g. "Islamabad"
+    key: str
+    name: str
     latitude: float
     longitude: float
     timezone: str = "UTC"
 
 
-# --- Cities we forecast -------------------------------------------------------
 CITIES: dict[str, City] = {
     "islamabad": City("islamabad", "Islamabad", 33.6844, 73.0479),
     "lahore": City("lahore", "Lahore", 31.5204, 74.3587),
 }
 
-# --- Forecasting --------------------------------------------------------------
 FORECAST_HORIZON_HOURS = 24
 
-# The six target metrics (what we predict for each city).
+# Metrics predicted for every city.
 TARGET_METRICS = [
     "aqi",
     "temperature",
     "precipitation",
+    "precipitation_probability",
     "humidity",
     "uv_index",
     "wind_speed",
     "wind_direction",
 ]
 
-# --- Drift thresholds ---------------------------------------------------------
-PSI_THRESHOLD = 0.2          # data drift (population stability index)
-MODEL_DRIFT_FACTOR = 1.5     # model drift: retrain if rolling error > factor * validation error
+# --- Data sources -------------------------------------------------------------
+# Named Open-Meteo products. Stored per row so the origin of every value is known.
+SRC_ARCHIVE = "openmeteo_archive"            # Historical Weather (ERA5)
+SRC_FORECAST = "openmeteo_forecast"          # Historical Forecast API
+SRC_AIR_QUALITY = "openmeteo_air_quality"    # Historical Air Quality
 
-# --- Feature store / registry names ------------------------------------------
+
+@dataclass(frozen=True)
+class SourcePlan:
+    primary: str
+    backup: list[str] = field(default_factory=list)
+
+
+# One primary source per metric plus a fixed backup order. A backup is used only
+# when the primary is unavailable, and the row is flagged when that happens.
+METRIC_SOURCES: dict[str, SourcePlan] = {
+    "temperature": SourcePlan(SRC_ARCHIVE, [SRC_FORECAST]),
+    "precipitation": SourcePlan(SRC_ARCHIVE, [SRC_FORECAST]),
+    "humidity": SourcePlan(SRC_ARCHIVE, [SRC_FORECAST]),
+    "wind_speed": SourcePlan(SRC_ARCHIVE, [SRC_FORECAST]),
+    "wind_direction": SourcePlan(SRC_ARCHIVE, [SRC_FORECAST]),
+    "uv_index": SourcePlan(SRC_FORECAST),
+    "precipitation_probability": SourcePlan(SRC_FORECAST),
+    "aqi": SourcePlan(SRC_AIR_QUALITY),
+}
+
+# Exact API field name for each metric (us_aqi for AQI).
+API_FIELDS: dict[str, str] = {
+    "temperature": "temperature_2m",
+    "precipitation": "precipitation",
+    "precipitation_probability": "precipitation_probability",
+    "humidity": "relative_humidity_2m",
+    "uv_index": "uv_index",
+    "wind_speed": "wind_speed_10m",
+    "wind_direction": "wind_direction_10m",
+    "aqi": "us_aqi",
+}
+
+# --- Drift thresholds ---------------------------------------------------------
+PSI_THRESHOLD = 0.2
+MODEL_DRIFT_FACTOR = 1.5
+
+# --- Feature groups -----------------------------------------------------------
 FG_RAW = "raw_observations"
 FG_TRAINING = "training_features"
 FG_LIVE = "live_features"
