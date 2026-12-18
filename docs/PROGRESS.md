@@ -16,8 +16,8 @@ A short daily log of what was done and how far the project has come. See
 | EDA | Done |
 | Feature engineering | Done |
 | Models + evaluation | Done (baseline + classical) |
+| Explainability | Done (SHAP) |
 | Feature store | Not started |
-| Explainability | Not started |
 | Agents | Not started |
 | Automation (Actions wired) | Not started |
 | Dashboard + deploy | Not started |
@@ -83,3 +83,13 @@ A short daily log of what was done and how far the project has come. See
   and UV index forecast strongly (R2 ~0.92-0.96); precipitation and wind direction are hard
   but still improve on persistence. 5 model tests pass.
 - Next: feature store (Hopsworks) and model registry (champion/challenger), then explainability.
+
+### 2026-12-19 — Day 3 (explainability)
+- `models/explain`: SHAP feature importance per model (tree explainer for the forest,
+  linear explainer for ridge), ranked by mean absolute SHAP on recent data.
+- Wrote `reports/feature_importance.csv` and a top-features-per-target `.md` summary.
+- Findings read sensibly: temperature is driven by its own recent value and 24h lag plus
+  UV; AQI by its own lag and seasonality (`month_cos`); UV by its own lags — which
+  confirms the engineered features carry the signal. 2 explainability tests pass.
+- Accounts ready and verified: Groq (LLM) and Hopsworks (project `agentweather_abdullah`).
+- Next: feature store + model registry (Hopsworks), then the agent layer.
