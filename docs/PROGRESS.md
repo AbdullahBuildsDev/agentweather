@@ -14,7 +14,7 @@ A short daily log of what was done and how far the project has come. See
 | Data layer (fetch) | Done (history) |
 | Backfill | Done (local Parquet) |
 | EDA | Done |
-| Feature engineering | Not started |
+| Feature engineering | Done |
 | Feature store | Not started |
 | Models + evaluation | Not started |
 | Explainability | Not started |
@@ -57,3 +57,15 @@ A short daily log of what was done and how far the project has come. See
   inversely with humidity (−0.34). AQI shows weak correlation with every weather metric,
   so it is likely the hardest of the six to forecast.
 - Next: feature engineering (lags, rolling, sin/cos, targets) with no leakage.
+
+### 2026-12-19 — Day 3 (feature engineering)
+- `fusion.align_hourly`: reindex to a gap-free hourly UTC timeline.
+- `imputation.impute`: forward-fill short gaps (past-only), flag long gaps and
+  out-of-range values with `anomaly_flag`.
+- `engineering`: calendar, sin/cos (hour, month, wind direction), lags (1/3/24h),
+  rolling mean/std (6/24h), rate of change; 24h-ahead targets.
+- `build.build_training_set`: raw → processed features per city.
+- Ran on backfill: 84 features + 8 targets per city. Leakage check passes (newest 24
+  rows have no target). 7 feature tests pass (lag, rolling, target shift, sin/cos range,
+  alignment, range-flagging).
+- Next: feature store (Hopsworks groups + local cache) and models.

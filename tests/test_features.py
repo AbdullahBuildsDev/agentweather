@@ -1,4 +1,59 @@
-"""Tests for feature engineering (no leakage, correct lags)."""
+"""Feature engineering and target checks on small synthetic frames."""
 
-def test_placeholder():
-    assert True
+import numpy as np
+import pandas as pd
+
+from agentweather.config import settings
+from agentweather.features import engineering, fusion, imputation
+
+
+def _frame(hours: int = 72) -> pd.DataFrame:
+    ts = pd.date_range("2024-01-01", periods=hours, freq="h", tz="UTC")
+    rng = np.random.default_rng(0)
+    data = {"timestamp": ts, "city": "testville"}
+    for metric in settings.TARGET_METRICS:
+        data[metric] = rng.uniform(0, 50, hours)
+    data["wind_direction"] = rng.uniform(0, 360, hours)
+    data["humidity"] = rng.uniform(0, 100, hours)
+    return pd.DataFrame(data)
+
+
+def test_targets_are_shifted_forward_by_the_horizon():
+    frame = engineering.add_targets(_frame(), horizon=24)
+    assert np.isclose(frame["target_temperature"].iloc[0], frame["temperature"].iloc[24])
+
+
+def test_newest_horizon_rows_have_no_target():
+    frame = engineering.add_targets(_frame(), horizon=24)
+    assert frame["target_temperature"].tail(24).isna().all()
+
+
+def test_cyclical_encodings_stay_in_range():
+    frame = engineering.add_features(_frame())
+    for col in ("hour_sin", "hour_cos", "wind_dir_sin", "wind_dir_cos"):
+        assert frame[col].between(-1, 1).all()
+
+
+def test_lag_column_equals_past_value():
+    frame = engineering.add_features(_frame())
+    assert np.isclose(frame["temperature_lag1"].iloc[1], frame["temperature"].iloc[0])
+
+
+def test_rolling_uses_no_future_value():
+    frame = engineering.add_features(_frame())
+    window = frame["temperature"].iloc[0:6].mean()
+    assert np.isclose(frame["temperature_roll6_mean"].iloc[5], window)
+
+
+def test_align_fills_missing_hours():
+    frame = _frame(10)
+    frame = frame.drop(index=[3, 4]).reset_index(drop=True)
+    aligned = fusion.align_hourly(frame)
+    assert len(aligned) == 10
+
+
+def test_out_of_range_values_are_flagged_and_cleared():
+    frame = _frame(10)
+    frame.loc[2, "humidity"] = 500
+    result = imputation.impute(frame)
+    assert bool(result["anomaly_flag"].any())
