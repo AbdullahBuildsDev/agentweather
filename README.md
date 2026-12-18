@@ -2,8 +2,9 @@
 
 Agentic multi-metric weather & air-quality forecasting system.
 
-Forecasts six metrics for the next **24 hours** for one city — **AQI, temperature,
-precipitation, humidity, UV index, and wind** — on an automated, serverless stack.
+Forecasts six metrics for the next **24 hours** for **Islamabad and Lahore** — **AQI,
+temperature, precipitation, humidity, UV index, and wind** — on an automated, serverless
+stack. Each city is processed independently (city-keyed data, per-city models).
 A LangGraph agent layer produces the forecast, writes alerts and a news-style
 weather report, and monitors data and model drift.
 
