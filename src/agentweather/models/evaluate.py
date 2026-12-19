@@ -17,7 +17,10 @@ def scores(y_true, y_pred, circular: bool = False) -> dict[str, float]:
 
     if circular:
         residual = _angular_residual(true, pred)
-        mean_dir = true.mean()
+        # The reference is the circular mean direction, not the arithmetic mean: the mean of
+        # 350 and 10 is 0, not 180, so R2 is measured against the true central direction.
+        radians = np.deg2rad(true)
+        mean_dir = np.rad2deg(np.arctan2(np.sin(radians).mean(), np.cos(radians).mean()))
         total = _angular_residual(true, np.full_like(true, mean_dir))
     else:
         residual = pred - true

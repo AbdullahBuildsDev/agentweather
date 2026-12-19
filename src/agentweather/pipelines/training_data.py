@@ -21,14 +21,24 @@ from agentweather.store.feature_store import FeatureStore
 
 log = logging.getLogger(__name__)
 
-# A frame with fewer raw rows than this is treated as unusable (triggers regeneration).
-MIN_RAW_ROWS = 24 * 30
+# Each city needs at least this much hourly history before it is trainable; fewer rows
+# triggers a full regeneration rather than training on a few weeks of live data.
+MIN_RAW_ROWS_PER_CITY = 24 * 300
 # Newest row older than the archive lag plus a margin means live ingestion has stalled.
 FRESHNESS_MAX_DAYS = settings.ARCHIVE_LAG_DAYS + 3
 
 
 class TrainingDataError(RuntimeError):
     """Raised when no raw observations can be sourced to train on."""
+
+
+def _insufficient(raw: pd.DataFrame | None) -> bool:
+    """True when any city has too little history to train on honestly."""
+    if raw is None or raw.empty or "city" not in raw.columns:
+        return True
+    counts = raw.groupby("city").size()
+    return any(counts.get(city.key, 0) < MIN_RAW_ROWS_PER_CITY
+               for city in settings.CITIES.values())
 
 
 def _read_local_raw() -> pd.DataFrame | None:
@@ -54,10 +64,10 @@ def load_city_training_frames(store: FeatureStore | None = None,
     store = store or FeatureStore()
     raw = store.read(settings.FG_RAW)
 
-    if raw is None or len(raw) < MIN_RAW_ROWS:
+    if _insufficient(raw):
         held = 0 if raw is None else len(raw)
-        log.warning("raw observations unavailable or too small (%d rows); regenerating "
-                    "from backfill", held)
+        log.warning("raw observations unavailable or too small per city (%d rows total); "
+                    "regenerating from backfill", held)
         backfill.run_backfill()
         raw = _read_local_raw()
 

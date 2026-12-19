@@ -23,7 +23,6 @@ from agentweather.config import settings
 from agentweather.models import baseline, classical, dataset, evaluate, registry
 from agentweather.pipelines import training_data
 from agentweather.store import model_store
-from agentweather.store.feature_store import FeatureStore
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +30,7 @@ HORIZON = settings.FORECAST_HORIZON_HOURS
 
 
 def evaluate_city_metric(frame: pd.DataFrame, metric: str,
-                         champion_model=None) -> dict | None:
+                         champion_name: str | None = None) -> dict | None:
     """Select on validation, report on test, and decide promotion for one city/metric."""
     circular = metric in settings.CIRCULAR_METRICS
     dev, test = dataset.time_split(frame, purge=HORIZON)
@@ -73,12 +72,13 @@ def evaluate_city_metric(frame: pd.DataFrame, metric: str,
     clim_rmse = report_scores["climatology"]["rmse"]
     chal_rmse = report_scores[best_name]["rmse"]
 
-    # 3) Compare the challenger against the current champion on the SAME test window.
-    champ_rmse = None
-    if champion_model is not None:
-        champ_pred = pd.Series(champion_model.predict(x_test), index=y_test.index)
-        champ_rmse = evaluate.scores(y_eval, champ_pred[valid], circular)["rmse"]
-    promote = registry.should_promote(chal_rmse, base_rmse, champ_rmse)
+    # 3) Promote only if the challenger beats both references (persistence and climatology)
+    #    and the current champion. The champion is compared by its registered config retrained
+    #    on the same dev split and scored on the same test rows — so both are out-of-sample and
+    #    the comparison is fair (never the shipped all-data model scored in-sample on itself).
+    gate_reference = min(base_rmse, clim_rmse)
+    champ_rmse = report_scores[champion_name]["rmse"] if champion_name in report_scores else None
+    promote = registry.should_promote(chal_rmse, gate_reference, champ_rmse)
 
     # 4) The shipped model is refit on all available rows.
     production = classical.build_models()[best_name]
@@ -106,14 +106,6 @@ def evaluate_city_metric(frame: pd.DataFrame, metric: str,
             "promote": promote, "chal_rmse": chal_rmse, "base_rmse": base_rmse}
 
 
-def _load_champion(models_dir: Path, city: str, metric: str):
-    entry = registry.champion_entry(city, metric)
-    if not entry:
-        return None
-    path = models_dir / f"{city}__{metric}__{entry['model']}.joblib"
-    return joblib.load(path) if path.exists() else None
-
-
 def _save_champion(models_dir: Path, city: str, metric: str, result: dict) -> None:
     for stale in models_dir.glob(f"{city}__{metric}__*.joblib"):
         stale.unlink()
@@ -121,12 +113,6 @@ def _save_champion(models_dir: Path, city: str, metric: str, result: dict) -> No
     joblib.dump(result["production"], path)
     registry.set_champion(city, metric, result["best_name"],
                           result["chal_rmse"], result["base_rmse"])
-
-
-def _publish_training_features(frames: dict[str, pd.DataFrame]) -> None:
-    store = FeatureStore()
-    for frame in frames.values():
-        store.write(settings.FG_TRAINING, frame, "Engineered training features and targets")
 
 
 def _write_metrics_markdown(report: pd.DataFrame, path: Path) -> None:
@@ -175,6 +161,10 @@ def run(models_dir: Path = settings.MODELS_DIR,
     models_dir.mkdir(parents=True, exist_ok=True)
     reports_dir.mkdir(parents=True, exist_ok=True)
 
+    # Restore the champions (and registry index) so the promotion gate compares against the
+    # real current champions on a fresh runner, and non-promoted targets keep their model.
+    model_store.load(models_dir)
+
     frames, freshness = training_data.load_city_training_frames()
 
     all_rows: list[dict] = []
@@ -183,8 +173,8 @@ def run(models_dir: Path = settings.MODELS_DIR,
         if frame is None or frame.empty:
             continue
         for metric in settings.TARGET_METRICS:
-            champion = _load_champion(models_dir, city.key, metric)
-            result = evaluate_city_metric(frame, metric, champion)
+            champion_name = (registry.champion_entry(city.key, metric) or {}).get("model")
+            result = evaluate_city_metric(frame, metric, champion_name)
             if result is None:
                 continue
             all_rows.extend(result["rows"])
@@ -196,7 +186,6 @@ def run(models_dir: Path = settings.MODELS_DIR,
     if not report.empty:
         _write_metrics_markdown(report, reports_dir / "model_metrics.md")
 
-    _publish_training_features(frames)
     model_store.save(models_dir)
     return report, freshness
 

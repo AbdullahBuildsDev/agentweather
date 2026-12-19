@@ -28,7 +28,8 @@ class _FakeStore:
         return self._frame
 
 
-def test_load_uses_store_data_and_builds_targets_per_city():
+def test_load_uses_store_data_and_builds_targets_per_city(monkeypatch):
+    monkeypatch.setattr(training_data, "MIN_RAW_ROWS_PER_CITY", 100)
     frames, report = training_data.load_city_training_frames(store=_FakeStore(_raw()))
     assert set(frames) == {"islamabad", "lahore"}
     assert "target_temperature" in frames["islamabad"].columns
@@ -38,8 +39,23 @@ def test_load_uses_store_data_and_builds_targets_per_city():
 def test_regenerates_from_backfill_when_store_is_empty(monkeypatch):
     monkeypatch.setattr(training_data.backfill, "run_backfill", dict)
     monkeypatch.setattr(training_data, "_read_local_raw", lambda: _raw())
+    monkeypatch.setattr(training_data, "MIN_RAW_ROWS_PER_CITY", 100)
     frames, _ = training_data.load_city_training_frames(store=_FakeStore(None))
     assert "islamabad" in frames
+
+
+def test_regenerates_when_a_city_has_too_little_history(monkeypatch):
+    thin = _raw(rows_per_city=50)   # below the per-city minimum -> must regenerate
+    calls = {"backfill": 0}
+
+    def fake_backfill():
+        calls["backfill"] += 1
+        return {}
+
+    monkeypatch.setattr(training_data.backfill, "run_backfill", fake_backfill)
+    monkeypatch.setattr(training_data, "_read_local_raw", lambda: _raw())
+    training_data.load_city_training_frames(store=_FakeStore(thin))
+    assert calls["backfill"] == 1
 
 
 def test_freshness_report_flags_stale_data():

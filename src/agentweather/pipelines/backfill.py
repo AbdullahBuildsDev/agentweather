@@ -38,9 +38,11 @@ def run_backfill(years: int = settings.BACKFILL_YEARS,
     for city in settings.CITIES.values():
         history = fetch_city_history(city, start, end)
         bridge = fetch_city_recent(city, hours=_BRIDGE_HOURS)
-        # Prefer the archive row where the two overlap (ERA5 over forecast).
+        # Prefer the archive row where the two overlap (ERA5 over forecast). History is
+        # concatenated first and a stable sort preserves that order, so keep="first" keeps the
+        # archive row for a shared timestamp.
         frame = (pd.concat([history, bridge], ignore_index=True)
-                 .sort_values("timestamp")
+                 .sort_values("timestamp", kind="stable")
                  .drop_duplicates("timestamp", keep="first")
                  .reset_index(drop=True))
         path = out_dir / f"{city.key}.parquet"

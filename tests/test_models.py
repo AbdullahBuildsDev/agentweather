@@ -56,6 +56,12 @@ def test_circular_scores_treat_wrap_as_a_small_error():
     assert evaluate.scores(y, pred, circular=True)["mae"] < 5.0
 
 
+def test_circular_r2_uses_the_circular_mean_not_the_arithmetic_mean():
+    y = pd.Series([10.0, 350.0])     # circular mean is 0; arithmetic mean is 180
+    pred = pd.Series([0.0, 0.0])     # predicting the true central direction -> no skill
+    assert abs(evaluate.scores(y, pred, circular=True)["r2"]) < 0.1
+
+
 def test_climatology_predicts_the_hour_of_day_mean():
     ts = pd.date_range("2024-01-01", periods=48, freq="h", tz="UTC")
     train = pd.DataFrame({"timestamp": ts, "temperature": [float(t.hour) for t in ts]})
