@@ -14,6 +14,8 @@ are generated from the results, so nothing is hand-maintained.
 from __future__ import annotations
 
 import logging
+import os
+import sys
 from pathlib import Path
 
 import joblib
@@ -78,7 +80,8 @@ def evaluate_city_metric(frame: pd.DataFrame, metric: str,
     #    the comparison is fair (never the shipped all-data model scored in-sample on itself).
     gate_reference = min(base_rmse, clim_rmse)
     champ_rmse = report_scores[champion_name]["rmse"] if champion_name in report_scores else None
-    promote = registry.should_promote(chal_rmse, gate_reference, champ_rmse)
+    same_family = champion_name is not None and best_name == champion_name
+    promote = registry.should_promote(chal_rmse, gate_reference, champ_rmse, same_family)
 
     # 4) The shipped model is refit on all available rows.
     production = classical.build_models()[best_name]
@@ -157,13 +160,14 @@ def _write_metrics_markdown(report: pd.DataFrame, path: Path) -> None:
 
 
 def run(models_dir: Path = settings.MODELS_DIR,
-        reports_dir: Path = settings.REPORTS_DIR) -> tuple[pd.DataFrame, dict]:
+        reports_dir: Path = settings.REPORTS_DIR) -> tuple[pd.DataFrame, dict, bool]:
     models_dir.mkdir(parents=True, exist_ok=True)
     reports_dir.mkdir(parents=True, exist_ok=True)
 
     # Restore the champions (and registry index) so the promotion gate compares against the
     # real current champions on a fresh runner, and non-promoted targets keep their model.
-    model_store.load(models_dir)
+    had_local = settings.REGISTRY_PATH.exists()
+    restored = model_store.load(models_dir)
 
     frames, freshness = training_data.load_city_training_frames()
 
@@ -174,6 +178,11 @@ def run(models_dir: Path = settings.MODELS_DIR,
             continue
         for metric in settings.TARGET_METRICS:
             champion_name = (registry.champion_entry(city.key, metric) or {}).get("model")
+            if champion_name and not (
+                    models_dir / f"{city.key}__{metric}__{champion_name}.joblib").exists():
+                # The champion is registered but its artifact is gone: treat it as absent so
+                # this run re-establishes a champion instead of keeping a phantom one.
+                champion_name = None
             result = evaluate_city_metric(frame, metric, champion_name)
             if result is None:
                 continue
@@ -182,19 +191,33 @@ def run(models_dir: Path = settings.MODELS_DIR,
                 _save_champion(models_dir, city.key, metric, result)
 
     report = pd.DataFrame(all_rows)
-    report.to_csv(reports_dir / "model_metrics.csv", index=False)
+    # Only overwrite the reports when this run actually produced results, so a run that finds
+    # no usable data does not wipe the last good metrics table.
     if not report.empty:
+        report.to_csv(reports_dir / "model_metrics.csv", index=False)
         _write_metrics_markdown(report, reports_dir / "model_metrics.md")
 
-    model_store.save(models_dir)
-    return report, freshness
+    # Publish to the cloud registry only when the bundle would be complete. If the cloud was
+    # expected but the prior champions could not be restored and none were held locally, the
+    # artifacts here cover only this run's promotions; publishing would overwrite the full
+    # cloud bundle with a partial one, so skip it and signal the failure instead.
+    cloud_expected = bool(os.getenv("HOPSWORKS_API_KEY") and os.getenv("HOPSWORKS_PROJECT"))
+    publish_ok = True
+    if cloud_expected and not restored and not had_local:
+        log.error("champion registry could not be restored from the cloud; keeping local "
+                  "artifacts and skipping the cloud publish to avoid a partial bundle")
+        publish_ok = False
+    else:
+        model_store.save(models_dir)
+
+    return report, freshness, publish_ok
 
 
 def main() -> None:
-    report, freshness = run()
+    report, freshness, publish_ok = run()
     if report.empty:
         print("No models were trained (no usable training data).")
-        return
+        sys.exit(1)
     best = report[report["is_best"]]
     n = len(best)
     print(report.to_string(index=False))
@@ -204,6 +227,12 @@ def main() -> None:
     stale = " — STALE, check hourly ingestion" if freshness["stale"] else ""
     print(f"Training data freshness: newest {freshness['newest']} "
           f"({freshness['age_days']} days old){stale}")
+
+    if not publish_ok:
+        print("ERROR: champions were not published to the cloud registry (restore failed); "
+              "the local artifacts and CI build artifact hold this run's models.",
+              file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

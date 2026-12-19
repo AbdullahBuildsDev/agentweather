@@ -34,7 +34,26 @@ class LocalStore:
         frame = frame.drop_duplicates(subset=keys, keep="last")
         if path.exists():
             existing = pd.read_parquet(path).drop_duplicates(subset=keys, keep="last")
-            merged = frame.set_index(keys).combine_first(existing.set_index(keys))
+            inc = frame.set_index(keys)
+            old = existing.set_index(keys)
+            merged = inc.combine_first(old)
+            # Keep each metric's source label describing the value that actually survived:
+            # where the incoming value was missing and a stored value was kept, keep the
+            # stored source too, so a present value is never left labelled "missing".
+            for metric in settings.TARGET_METRICS:
+                src = schema.source_column(metric)
+                if metric not in merged.columns or src not in merged.columns:
+                    continue
+                inc_present = (inc[metric].notna().reindex(merged.index, fill_value=False)
+                               if metric in inc.columns else False)
+                old_present = (old[metric].notna().reindex(merged.index, fill_value=False)
+                               if metric in old.columns else False)
+                kept_old = ~inc_present & old_present
+                old_src = (old[src].reindex(merged.index) if src in old.columns
+                           else pd.Series(index=merged.index, dtype=object))
+                inc_src = (inc[src].reindex(merged.index) if src in inc.columns
+                           else pd.Series(index=merged.index, dtype=object))
+                merged[src] = old_src.where(kept_old, inc_src)
             frame = merged.reset_index()
         frame.to_parquet(path, index=False)
         return len(frame)

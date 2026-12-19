@@ -3,7 +3,7 @@
 import pandas as pd
 
 from agentweather.config import settings
-from agentweather.pipelines import training_data
+from agentweather.pipelines import training_data, training_pipeline
 from agentweather.store import model_store
 
 
@@ -72,3 +72,22 @@ def test_model_store_save_returns_false_when_cloud_unreachable(tmp_path, monkeyp
     (tmp_path / "isb__temperature__ridge.joblib").write_bytes(b"0")
     monkeypatch.setattr(model_store.hopsworks_client, "connect", lambda: None)
     assert model_store.save(tmp_path) is False
+
+
+def test_run_skips_cloud_publish_when_restore_fails_and_nothing_local(tmp_path, monkeypatch):
+    # Cloud expected, champions could not be restored, and no local registry: publishing now
+    # would push only this run's targets, so the run must skip the push and signal failure
+    # instead of overwriting the complete cloud bundle with a partial one.
+    monkeypatch.setenv("HOPSWORKS_API_KEY", "key")
+    monkeypatch.setenv("HOPSWORKS_PROJECT", "proj")
+    monkeypatch.setattr(training_pipeline.settings, "REGISTRY_PATH", tmp_path / "absent.json")
+    monkeypatch.setattr(training_pipeline.model_store, "load", lambda *_a, **_k: False)
+    monkeypatch.setattr(training_pipeline.training_data, "load_city_training_frames",
+                        lambda *_a, **_k: ({}, {"stale": False, "newest": "n", "age_days": 0}))
+    saved = {"called": False}
+    monkeypatch.setattr(training_pipeline.model_store, "save",
+                        lambda *_a, **_k: saved.__setitem__("called", True) or True)
+    _report, _fresh, publish_ok = training_pipeline.run(
+        models_dir=tmp_path / "m", reports_dir=tmp_path / "r")
+    assert publish_ok is False
+    assert saved["called"] is False

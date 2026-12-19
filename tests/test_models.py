@@ -56,6 +56,15 @@ def test_circular_scores_treat_wrap_as_a_small_error():
     assert evaluate.scores(y, pred, circular=True)["mae"] < 5.0
 
 
+def test_circular_climatology_uses_circular_mean_for_wind_direction():
+    hours = pd.date_range("2024-01-01", periods=4, freq="D", tz="UTC")  # all at hour 0
+    train = pd.DataFrame({"timestamp": hours, "wind_direction": [350.0, 10.0, 350.0, 10.0]})
+    test = pd.DataFrame({"timestamp": [pd.Timestamp("2024-02-01", tz="UTC")]})
+    pred = baseline.climatology(train, test, "wind_direction").iloc[0] % 360
+    # The circular mean of {350, 10} is 0/360, not the arithmetic 180.
+    assert min(pred, 360 - pred) < 5
+
+
 def test_circular_r2_uses_the_circular_mean_not_the_arithmetic_mean():
     y = pd.Series([10.0, 350.0])     # circular mean is 0; arithmetic mean is 180
     pred = pd.Series([0.0, 0.0])     # predicting the true central direction -> no skill

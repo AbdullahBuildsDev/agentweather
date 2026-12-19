@@ -16,16 +16,25 @@ from agentweather.config import settings
 
 
 def should_promote(challenger_rmse: float, baseline_rmse: float,
-                   champion_rmse: float | None = None) -> bool:
-    """Promote only when the challenger beats the baseline and the current champion.
+                   champion_rmse: float | None = None,
+                   same_family: bool = False) -> bool:
+    """Decide whether to ship the freshly trained model.
 
-    The caller scores the current champion on the same hold-out as the challenger before
-    passing ``champion_rmse``, so the two are compared on identical data (the hold-out
-    window slides as history grows, and across-run RMSEs are not otherwise comparable).
+    The challenger must always beat the baseline gate. Beyond that:
+
+    - No champion yet: ship it.
+    - ``same_family`` — the winning family is the champion's own, just retrained on the
+      newer data. Ship it (a refresh), so the shipped model is not frozen at its first
+      promotion while the same family keeps winning.
+    - A different family: ship only when it strictly beats the current champion, scored on
+      the same hold-out (the window slides as history grows, so across-run RMSEs are not
+      otherwise comparable).
     """
     if challenger_rmse >= baseline_rmse:
         return False
-    return not (champion_rmse is not None and challenger_rmse >= champion_rmse)
+    if champion_rmse is None or same_family:
+        return True
+    return challenger_rmse < champion_rmse
 
 
 def load_index(path: Path = settings.REGISTRY_PATH) -> dict:

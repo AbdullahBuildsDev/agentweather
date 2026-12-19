@@ -9,7 +9,10 @@ reported honestly rather than counted as a win.
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
+
+from agentweather.config import settings
 
 
 def predict(frame: pd.DataFrame, metric: str) -> pd.Series:
@@ -17,10 +20,30 @@ def predict(frame: pd.DataFrame, metric: str) -> pd.Series:
     return frame[metric]
 
 
+def _circular_hour_mean(train: pd.DataFrame, train_hours: pd.Series,
+                        metric: str) -> tuple[pd.Series, float]:
+    """Per-hour and overall circular mean direction (degrees) of an angular metric."""
+    rad = np.deg2rad(train[metric])
+    parts = pd.DataFrame({"hour": train_hours.to_numpy(),
+                          "sin": np.sin(rad), "cos": np.cos(rad)})
+    grouped = parts.groupby("hour")[["sin", "cos"]].mean()
+    hour_dir = np.rad2deg(np.arctan2(grouped["sin"], grouped["cos"])) % 360
+    overall = float(np.rad2deg(np.arctan2(np.sin(rad).mean(), np.cos(rad).mean())) % 360)
+    return hour_dir, overall
+
+
 def climatology(train: pd.DataFrame, test: pd.DataFrame, metric: str) -> pd.Series:
-    """Hour-of-day climatology: the training mean of the metric for each row's hour."""
+    """Hour-of-day climatology: the training central value of the metric for each row's hour.
+
+    For a circular metric (wind direction) the per-hour central value is the circular mean
+    of the angles, not their arithmetic mean, so the reference is a sensible direction rather
+    than an averaged-across-the-wrap value that no real reading would take.
+    """
     train_hours = pd.to_datetime(train["timestamp"], utc=True).dt.hour
+    test_hours = pd.to_datetime(test["timestamp"], utc=True).dt.hour
+    if metric in settings.CIRCULAR_METRICS:
+        hour_dir, overall = _circular_hour_mean(train, train_hours, metric)
+        return test_hours.map(hour_dir).fillna(overall)
     hour_means = train.groupby(train_hours)[metric].mean()
     overall = train[metric].mean()
-    test_hours = pd.to_datetime(test["timestamp"], utc=True).dt.hour
     return test_hours.map(hour_means).fillna(overall)

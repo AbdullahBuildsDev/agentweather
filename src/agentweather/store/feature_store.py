@@ -54,11 +54,28 @@ class FeatureStore:
                     event_time="timestamp",
                     description=description,
                 )
-                group.insert(frame, write_options={"wait_for_job": False})
+                group.insert(self._cloud_frame(name, frame),
+                             write_options={"wait_for_job": False})
             except Exception as exc:  # noqa: BLE001 - keep local copy, don't break the run
                 self.cloud_write_failed = True
                 log.warning("Hopsworks insert for '%s' failed (%s); kept local only", name, exc)
         return rows
+
+    def _cloud_frame(self, name: str, frame: pd.DataFrame) -> pd.DataFrame:
+        """The stored, merged rows for just this write's keys.
+
+        The cloud upsert replaces a row wholesale, so sending the raw frame would let a
+        missing value from a source outage overwrite a good value already in the cloud.
+        Sending the locally merged rows for the same keys avoids that, bounded to the write's
+        own window.
+        """
+        stored = self.local.read(name)
+        if stored is None or stored.empty:
+            return frame
+        want = frame.set_index(schema.ID_COLUMNS).index
+        mask = stored.set_index(schema.ID_COLUMNS).index.isin(want)
+        merged = stored[mask]
+        return merged if not merged.empty else frame
 
     def read(self, name: str) -> pd.DataFrame | None:
         if self.fs is not None:

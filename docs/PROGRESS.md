@@ -27,6 +27,25 @@ A short daily log of what was done and how far the project has come. See
 
 ## Log
 
+### 2026-12-19 — Day 4 (model-selection and baseline correctness, round 3)
+Fixed the remaining valid audit findings on the training side:
+- **Champion no longer freezes.** When the winning family is the champion's own, it is now
+  re-shipped (refit on the newer data) instead of being rejected because its RMSE ties the
+  champion's; a different family still has to strictly beat the champion. A champion whose
+  artifact is missing is re-established rather than kept as a phantom.
+- **No partial cloud bundle.** If the cloud was expected but the champions could not be
+  restored and none were held locally, the run keeps the local artifacts, skips the cloud
+  publish (so it cannot overwrite the complete bundle with only this run's targets), and
+  exits non-zero so the restore failure is visible.
+- **Fair climatology for wind direction.** The hour-of-day climatology now uses the circular
+  mean of the angles for a circular metric, not the arithmetic mean. The wind-direction
+  climatology RMSE dropped from ~117/103 to ~77/87, and both wind-direction rows now
+  correctly show "beats climatology: no" — the honest count is 13/16, not 15/16.
+- **Source label follows the value.** On a merge, a stored value that survives keeps its own
+  source label instead of taking an incoming `missing`, locally and (for the write's own
+  keys) on the cloud upsert, so an outage can neither erase a value nor mislabel it.
+- A run that finds no usable data no longer overwrites the last good metrics table.
+
 ### 2026-12-19 — Day 4 (collection was not persisting to the cloud)
 Reading the live GitHub Actions logs (not just the code) surfaced the real problem: the
 hourly job reported success but **both cloud inserts failed every run** and the data only

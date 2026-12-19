@@ -5,9 +5,19 @@ from pathlib import Path
 
 import pandas as pd
 
+from agentweather.config import schema
 from agentweather.models import registry
 from agentweather.store.feature_store import FeatureStore
 from agentweather.store.local_store import LocalStore
+
+
+def _frame_src(values, sources) -> pd.DataFrame:
+    return pd.DataFrame({
+        "city": ["isb"] * len(values),
+        "timestamp": pd.date_range("2024-01-01", periods=len(values), freq="h", tz="UTC"),
+        "temperature": values,
+        schema.source_column("temperature"): sources,
+    })
 
 
 def _frame(values) -> pd.DataFrame:
@@ -36,6 +46,18 @@ def test_local_store_merge_does_not_overwrite_a_value_with_null():
         assert held == [1.0, 5.0]   # stored 1.0 kept; 2.0 updated to 5.0
 
 
+def test_merge_keeps_source_label_matching_the_surviving_value():
+    with tempfile.TemporaryDirectory() as tmp:
+        store = LocalStore(Path(tmp))
+        store.write("g", _frame_src([1.0, 2.0], ["open_meteo", "open_meteo"]))
+        store.write("g", _frame_src([float("nan"), 5.0], ["missing", "open_meteo"]))
+        out = store.read("g").sort_values("timestamp")
+        src = schema.source_column("temperature")
+        assert out["temperature"].tolist() == [1.0, 5.0]
+        # The kept value keeps its real source, not the incoming "missing" label.
+        assert out[src].tolist() == ["open_meteo", "open_meteo"]
+
+
 def test_local_store_read_missing_is_none():
     with tempfile.TemporaryDirectory() as tmp:
         assert LocalStore(Path(tmp)).read("absent") is None
@@ -46,6 +68,16 @@ def test_promote_only_when_beating_baseline_and_champion():
     assert registry.should_promote(9.0, 8.0) is False           # worse than baseline
     assert registry.should_promote(6.0, 8.0, champion_rmse=5.0) is False  # worse than champion
     assert registry.should_promote(4.0, 8.0, champion_rmse=5.0) is True   # beats both
+
+
+def test_same_family_champion_is_refreshed_not_frozen():
+    # Same family as the champion, equal RMSE: still ship it (refit on newer data), so the
+    # champion is not frozen at its first promotion while the same family keeps winning.
+    assert registry.should_promote(5.0, 8.0, champion_rmse=5.0, same_family=True) is True
+    # A different family that is no better must not displace the champion.
+    assert registry.should_promote(5.0, 8.0, champion_rmse=5.0, same_family=False) is False
+    # Even a refresh must still clear the baseline gate.
+    assert registry.should_promote(9.0, 8.0, champion_rmse=9.0, same_family=True) is False
 
 
 def test_register_keeps_better_champion():
