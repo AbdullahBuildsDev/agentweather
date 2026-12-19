@@ -12,9 +12,18 @@ from agentweather.config.settings import TARGET_METRICS
 ID_COLUMNS = ["city", "timestamp"]
 
 # Provenance and data quality.
-#   source        -> which API the row's values came from
-#   anomaly_flag  -> True when a value failed validation or came from a long outage
-META_COLUMNS = ["source", "anomaly_flag"]
+#   <metric>_source -> the exact origin of that metric's value on the row (the API it
+#                      came from, a named backup, or a quality label: imputed/invalid/
+#                      missing). One per metric, so a silent source switch is impossible.
+#   anomaly_flag    -> True when any value on the row is imputed, invalid or missing.
+SOURCE_COLUMNS = [f"{metric}_source" for metric in TARGET_METRICS]
+META_COLUMNS = ["anomaly_flag", *SOURCE_COLUMNS]
+
+
+def source_column(metric: str) -> str:
+    """Per-metric provenance column name."""
+    return f"{metric}_source"
+
 
 # Raw metric columns (what the APIs return, before feature engineering).
 VALUE_COLUMNS = list(TARGET_METRICS)

@@ -1,9 +1,12 @@
-"""Impute gaps with a documented, past-only strategy and flag anomalies.
+"""Impute gaps with a documented, past-only strategy and record data quality per metric.
 
-Short gaps (up to ``max_ffill_hours``) are forward-filled from known past values.
-Longer gaps, and values outside a physical range, are left empty and the row is
-flagged so the drift log and the models can treat it as suspect. Nothing reads a
-future value, so this adds no leakage.
+Short gaps (up to ``max_ffill_hours``) are forward-filled from known past values and
+the filled cells are labelled ``imputed`` in ``<metric>_source``, so imputed values are
+never mistaken for observations. Values outside a physical range fail validation: they
+are left empty and labelled ``invalid`` — a visible gap is safer than a stale fill.
+Anything still empty is labelled ``missing``. ``anomaly_flag`` is True when any value on
+the row is imputed, invalid or missing. Nothing reads a future value, so this adds no
+leakage.
 """
 
 from __future__ import annotations
@@ -11,9 +14,9 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from agentweather.config import settings
+from agentweather.config import schema, settings
 
-# Physically plausible range per metric; values outside are treated as errors.
+# Physically plausible range per metric; values outside are treated as validation errors.
 VALID_RANGES = {
     "aqi": (0, 1000),
     "temperature": (-30, 60),
@@ -26,23 +29,45 @@ VALID_RANGES = {
 }
 
 
+def _ensure_source(frame: pd.DataFrame, metric: str) -> None:
+    """Make sure a per-metric source column exists; infer observed/missing for legacy frames."""
+    col = schema.source_column(metric)
+    if col not in frame.columns:
+        frame[col] = np.where(frame[metric].notna(), settings.SRC_OBSERVED, settings.SRC_MISSING)
+    else:
+        frame[col] = frame[col].where(frame[col].notna(), settings.SRC_MISSING)
+
+
 def impute(frame: pd.DataFrame, max_ffill_hours: int = 3) -> pd.DataFrame:
-    """Forward-fill short gaps, flag long gaps and out-of-range values."""
+    """Forward-fill short gaps, leave invalid and long gaps empty, and flag the row."""
     frame = frame.sort_values("timestamp").reset_index(drop=True)
     metrics = [m for m in settings.TARGET_METRICS if m in frame.columns]
 
-    flag = pd.Series(False, index=frame.index)
+    for metric in metrics:
+        _ensure_source(frame, metric)
+
+    out_of_range = {}
     for metric in metrics:
         low, high = VALID_RANGES[metric]
-        out_of_range = ((frame[metric] < low) | (frame[metric] > high)).fillna(False)
-        flag |= out_of_range
-        frame.loc[out_of_range, metric] = np.nan
+        oor = ((frame[metric] < low) | (frame[metric] > high)).fillna(False)
+        out_of_range[metric] = oor
+        frame.loc[oor, metric] = np.nan
 
-    frame[metrics] = frame[metrics].ffill(limit=max_ffill_hours)
+    for metric in metrics:
+        col = schema.source_column(metric)
+        missing_before = frame[metric].isna()
+        frame[metric] = frame[metric].ffill(limit=max_ffill_hours)
 
-    unfilled = frame[metrics].isna().any(axis=1)
-    flag |= unfilled
+        filled = missing_before & frame[metric].notna() & ~out_of_range[metric]
+        frame.loc[filled, col] = settings.SRC_IMPUTED
 
-    frame["anomaly_flag"] = flag
-    frame["source"] = "primary"
+        # Out-of-range values are left empty, never forward-filled.
+        frame.loc[out_of_range[metric], metric] = np.nan
+        frame.loc[out_of_range[metric], col] = settings.SRC_INVALID
+
+        still_missing = frame[metric].isna() & ~out_of_range[metric]
+        frame.loc[still_missing, col] = settings.SRC_MISSING
+
+    quality = frame[[schema.source_column(m) for m in metrics]]
+    frame["anomaly_flag"] = quality.isin(settings.FILLED_SOURCES).any(axis=1)
     return frame

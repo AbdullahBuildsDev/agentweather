@@ -1,19 +1,25 @@
-"""Assemble one hourly record per timestamp for a city.
+"""Assemble one hourly record per timestamp for a city, with per-metric provenance.
 
-Each metric is pulled from its pinned primary source (see ``METRIC_SOURCES``),
-then the three source frames are merged on the UTC timestamp into a single table
-with the project's metric names.
+Each metric is read from its pinned primary source; where the primary has no value
+the fixed backup is used instead, and the row records which source actually supplied
+the value in ``<metric>_source``. A switch is therefore never silent. A source that
+fails to respond is isolated: its metrics read as empty with source ``missing`` rather
+than aborting the whole city or run.
 """
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+import logging
+from datetime import UTC, date, datetime, timedelta
 
+import numpy as np
 import pandas as pd
 
-from agentweather.config import settings
-from agentweather.config.settings import City
+from agentweather.config import schema, settings
+from agentweather.config.settings import City, SourcePlan
 from agentweather.data import open_meteo
+
+log = logging.getLogger(__name__)
 
 _FIELD_TO_METRIC = {field: metric for metric, field in settings.API_FIELDS.items()}
 
@@ -24,65 +30,93 @@ _FETCHERS = {
 }
 
 
-def _fields_by_source() -> dict[str, list[str]]:
-    """Group each metric's API field under its primary source."""
-    grouped: dict[str, list[str]] = {}
-    for metric, plan in settings.METRIC_SOURCES.items():
-        grouped.setdefault(plan.primary, []).append(settings.API_FIELDS[metric])
-    return grouped
+def _fields_for_sources(plan: dict[str, SourcePlan]) -> dict[str, list[str]]:
+    """Every source a metric may use (primary or backup), mapped to the fields to request."""
+    grouped: dict[str, set[str]] = {}
+    for metric, source_plan in plan.items():
+        field = settings.API_FIELDS[metric]
+        for source in (source_plan.primary, *source_plan.backup):
+            grouped.setdefault(source, set()).add(field)
+    return {source: sorted(fields) for source, fields in grouped.items()}
 
 
-# The archive (ERA5) publishes with a multi-day lag, so recent hours are taken from the
-# forecast source instead. This is a documented recent-data source, not a silent swap.
-_RECENT_SOURCE = {
-    settings.SRC_ARCHIVE: settings.SRC_FORECAST,
-    settings.SRC_FORECAST: settings.SRC_FORECAST,
-    settings.SRC_AIR_QUALITY: settings.SRC_AIR_QUALITY,
-}
+def _recent_plan() -> dict[str, SourcePlan]:
+    """Source plan for recent hours: the lagging archive is replaced by the forecast API.
+
+    The archive publishes several days late, so recent hours come from the forecast
+    source instead. This is recorded as that metric's source, not swapped silently.
+    """
+    recent: dict[str, SourcePlan] = {}
+    for metric, source_plan in settings.METRIC_SOURCES.items():
+        primary = (settings.SRC_FORECAST if source_plan.primary == settings.SRC_ARCHIVE
+                   else source_plan.primary)
+        backup = [b for b in source_plan.backup if b != settings.SRC_ARCHIVE and b != primary]
+        recent[metric] = SourcePlan(primary, backup)
+    return recent
 
 
-def _recent_fields_by_source() -> dict[str, list[str]]:
-    grouped: dict[str, list[str]] = {}
-    for metric, plan in settings.METRIC_SOURCES.items():
-        source = _RECENT_SOURCE[plan.primary]
-        grouped.setdefault(source, []).append(settings.API_FIELDS[metric])
-    return grouped
-
-
-def fetch_city_recent(city: City, hours: int = 48) -> pd.DataFrame:
-    """Most recent ``hours`` of hourly observations for one city, for live ingestion."""
-    end = date.today()
-    start = end - timedelta(days=max(3, hours // 24 + 1))
-
-    merged: pd.DataFrame | None = None
-    for source, fields in _recent_fields_by_source().items():
+def _safe_fetch(source: str, city: City, start: date, end: date,
+                fields: list[str]) -> pd.DataFrame | None:
+    """Fetch one source's fields, returning None if it fails so other sources survive."""
+    try:
         frame = _FETCHERS[source](city.latitude, city.longitude, start, end, fields)
-        frame = frame.rename(columns=_FIELD_TO_METRIC)
-        merged = frame if merged is None else merged.join(frame, how="outer")
+    except open_meteo.OpenMeteoError as exc:
+        log.warning("source '%s' unavailable for %s (%s); its metrics read as missing",
+                    source, city.key, exc)
+        return None
+    return frame.rename(columns=_FIELD_TO_METRIC)
 
-    if merged is None or merged.empty:
-        return pd.DataFrame(columns=["timestamp", "city", *settings.TARGET_METRICS])
 
-    merged = merged.sort_index().tail(hours)
-    merged.insert(0, "city", city.key)
-    return merged.reset_index(names="timestamp")
+def _empty_frame() -> pd.DataFrame:
+    return pd.DataFrame(columns=["timestamp", "city", *settings.TARGET_METRICS,
+                                 "anomaly_flag", *schema.SOURCE_COLUMNS])
+
+
+def _assemble(city: City, start: date, end: date,
+              plan: dict[str, SourcePlan]) -> pd.DataFrame:
+    """Build one metric table for a city, choosing per metric: primary, then each backup."""
+    frames = {source: _safe_fetch(source, city, start, end, fields)
+              for source, fields in _fields_for_sources(plan).items()}
+
+    index: pd.DatetimeIndex | None = None
+    for frame in frames.values():
+        if frame is not None and not frame.empty:
+            index = frame.index if index is None else index.union(frame.index)
+    if index is None:
+        return _empty_frame()
+
+    out = pd.DataFrame(index=index)
+    for metric, source_plan in plan.items():
+        value = pd.Series(np.nan, index=index, dtype="float64")
+        origin = pd.Series(settings.SRC_MISSING, index=index, dtype="object")
+        for source in (source_plan.primary, *source_plan.backup):
+            frame = frames.get(source)
+            if frame is None or metric not in frame.columns:
+                continue
+            candidate = pd.to_numeric(frame[metric], errors="coerce").reindex(index)
+            take = value.isna() & candidate.notna()
+            value[take] = candidate[take]
+            origin[take] = source
+        out[metric] = value
+        out[schema.source_column(metric)] = origin
+
+    out.insert(0, "city", city.key)
+    return out.sort_index().reset_index(names="timestamp")
 
 
 def fetch_city_history(city: City, start: date, end: date) -> pd.DataFrame:
-    """Hourly history for one city with metric columns, a ``city`` key and timestamp.
+    """Hourly history for one city with metric columns, per-metric provenance and a key."""
+    return _assemble(city, start, end, settings.METRIC_SOURCES)
 
-    Columns are named by metric (e.g. ``aqi``, ``temperature``). Values keep the API's
-    native hourly resolution; gaps and provenance flags are handled downstream.
-    """
-    merged: pd.DataFrame | None = None
-    for source, fields in _fields_by_source().items():
-        frame = _FETCHERS[source](city.latitude, city.longitude, start, end, fields)
-        frame = frame.rename(columns=_FIELD_TO_METRIC)
-        merged = frame if merged is None else merged.join(frame, how="outer")
 
-    if merged is None or merged.empty:
-        return pd.DataFrame(columns=["timestamp", "city", *settings.TARGET_METRICS])
+def fetch_city_recent(city: City, hours: int = 48) -> pd.DataFrame:
+    """Most recent ``hours`` of observations for one city, ending at the last whole hour."""
+    end = date.today()
+    start = end - timedelta(days=max(3, hours // 24 + 1))
+    frame = _assemble(city, start, end, _recent_plan())
+    if frame.empty:
+        return frame
 
-    merged = merged.sort_index()
-    merged.insert(0, "city", city.key)
-    return merged.reset_index(names="timestamp")
+    now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    frame = frame[frame["timestamp"] <= pd.Timestamp(now)]
+    return frame.tail(hours).reset_index(drop=True)

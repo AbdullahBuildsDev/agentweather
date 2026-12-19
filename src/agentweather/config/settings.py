@@ -48,6 +48,16 @@ SRC_ARCHIVE = "openmeteo_archive"            # Historical Weather (ERA5)
 SRC_FORECAST = "openmeteo_forecast"          # Historical Forecast API
 SRC_AIR_QUALITY = "openmeteo_air_quality"    # Historical Air Quality
 
+# Quality labels recorded in a value's per-metric source column when it is not a
+# direct observation. They keep imputed, invalid and missing values distinguishable
+# from observed ones, so nothing stale or empty can pass as a clean reading.
+SRC_IMPUTED = "imputed"       # forward-filled from a past value (short gap)
+SRC_INVALID = "invalid"       # failed range validation; left empty, never filled
+SRC_MISSING = "missing"       # no source returned a value; left empty
+SRC_OBSERVED = "observed"     # present value with no recorded origin (legacy frames)
+
+FILLED_SOURCES = {SRC_IMPUTED, SRC_INVALID, SRC_MISSING}
+
 
 @dataclass(frozen=True)
 class SourcePlan:

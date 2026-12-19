@@ -11,7 +11,7 @@ A short daily log of what was done and how far the project has come. See
 | Config: cities, metrics, source mapping | Done |
 | Row schema: provenance + anomaly flag | Done |
 | Plan & docs | Done |
-| Data layer (fetch) | Done (history) |
+| Data layer (fetch) | Done (history + per-metric provenance, backup routing, source isolation) |
 | Backfill | Done (local Parquet) |
 | EDA | Done |
 | Feature engineering | Done |
@@ -24,6 +24,27 @@ A short daily log of what was done and how far the project has come. See
 | Report | Draft |
 
 ## Log
+
+### 2026-12-19 — Day 4 (foundation hardening: provenance & reliability)
+Following a full audit of the offline core, hardening the data layer before the agents
+build on it, so no stale or silently-swapped value can propagate.
+- **Real per-metric provenance.** Every value now records its own origin in
+  `<metric>_source` (the API it came from, a named backup, or `imputed`/`invalid`/
+  `missing`). Dropped the hard-coded single `source = "primary"`; raw rows carry
+  provenance and `anomaly_flag` from the fetch layer onward.
+- **Backup routing + source isolation.** `fetch` reads each metric from its primary
+  source and falls back to the fixed backup when the primary has no value, recording the
+  switch. A source that fails is isolated (its metrics read `missing`) instead of
+  aborting the city or the run.
+- **Imputation semantics fixed.** Out-of-range values are left empty and labelled
+  `invalid` (never forward-filled to a stale value); short gaps are forward-filled and
+  labelled `imputed` so they are distinguishable from observations; `anomaly_flag` now
+  means "contains an imputed/invalid/missing value", not a whole-row flag diluted by
+  known-sparse fields.
+- **Recent fetch** drops future hours (`timestamp <= last whole hour`) so no forecast or
+  empty future row is ingested as an observation.
+- Tests rewritten for the new behaviour: provenance recording, backup use, source-failure
+  isolation, future-hour dropping, and the imputation labels. Full suite green (32 tests).
 
 ### 2026-12-19 — Day 0 (setup)
 - Repository scaffolded: full package layout, workflows, tests, dashboard entry.
