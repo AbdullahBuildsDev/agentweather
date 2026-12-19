@@ -28,6 +28,13 @@ A short daily log of what was done and how far the project has come. See
 
 ## Log
 
+### 2026-12-20 - Day 5 (drift: season-aware reference)
+Data drift was comparing the recent week against all earlier history, so ordinary weather
+seasonality (a winter week against three years of mixed seasons) could register as drift.
+The reference is now drawn only from the same season - the current window's months and the
+month on either side, wrapping December to January, across all earlier years - so a genuine
+shift is needed to trip it. Covered by a same-season-vs-off-season test.
+
 ### 2026-12-20 - Day 5 (agent-layer hardening, part 2)
 Two more reliability gaps in the agent layer, each with a test:
 - **Stale data is flagged, not hidden.** The inference path records the age of the newest

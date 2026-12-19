@@ -156,6 +156,31 @@ def test_drift_reports_insufficient_data_rather_than_false_calm():
     assert result["temperature"]["status"] == "insufficient_data"
 
 
+def test_season_months_wraps_around_the_year():
+    assert drift_agent._season_months({12}) == {11, 12, 1}
+    assert drift_agent._season_months({1}) == {12, 1, 2}
+    assert drift_agent._season_months({6}) == {5, 6, 7}
+
+
+def test_drift_uses_a_same_season_reference_and_ignores_off_season(monkeypatch):
+    now = pd.Timestamp.now(tz="UTC")
+
+    def block(end, periods, mean):
+        ts = pd.date_range(end=end, periods=periods, freq="h")
+        return pd.DataFrame({"city": "islamabad", "timestamp": ts,
+                             "temperature": np.random.default_rng(0).normal(mean, 1, periods)})
+
+    current = block(now, 180, 10.0)                              # recent winter week
+    same_season = block(now - pd.Timedelta(days=35), 200, 10.0)  # ~1 month back, same season
+    off_season = block(now - pd.Timedelta(days=180), 300, 30.0)  # opposite season, very different
+    raw = pd.concat([off_season, same_season, current], ignore_index=True)
+
+    monkeypatch.setattr(drift_agent, "FeatureStore", _fake_store_factory({settings.FG_RAW: raw}))
+    result = drift_agent.drift_node({})["drift"]["islamabad"]["temperature"]
+    # the off-season summer rows must not count as drift against a winter week
+    assert result["status"] == "ok"
+
+
 def test_psi_is_insufficient_for_a_zero_inflated_reference():
     # >90% zeros (e.g. hourly precipitation): the quantile bins collapse to one, so PSI
     # cannot detect a shift. Report that honestly instead of a false 0.0 "no drift".

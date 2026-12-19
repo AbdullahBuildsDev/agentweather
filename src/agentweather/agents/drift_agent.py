@@ -1,8 +1,10 @@
 """Drift agent: compare recent observations against older history per city and metric.
 
 Uses the PSI check in ``monitoring.drift``: the last week of raw observations is the current
-window and everything before it is the reference. Results are honest - a metric with too
-little data is reported as ``insufficient_data`` rather than a false "no drift".
+window, and the reference is older history from the *same season* (the current window's
+months and the month on either side, across all earlier years). A same-season reference
+keeps ordinary weather seasonality from registering as drift. Results are honest - a metric
+with too little data is reported as ``insufficient_data`` rather than a false "no drift".
 """
 
 from __future__ import annotations
@@ -15,6 +17,14 @@ from agentweather.monitoring import drift
 from agentweather.store.feature_store import FeatureStore
 
 RECENT_DAYS = 7
+
+
+def _season_months(months: set[int]) -> set[int]:
+    """The given months widened by one on each side, wrapping December to January."""
+    out: set[int] = set()
+    for m in months:
+        out |= {(m - 2) % 12 + 1, m, m % 12 + 1}
+    return out
 
 
 def drift_node(state: ForecastLedger) -> dict:
@@ -37,7 +47,11 @@ def drift_node(state: ForecastLedger) -> dict:
         if sub.empty:
             continue
         cutoff = sub["timestamp"].max() - pd.Timedelta(days=RECENT_DAYS)
-        reference = sub[sub["timestamp"] < cutoff]
         current = sub[sub["timestamp"] >= cutoff]
+        older = sub[sub["timestamp"] < cutoff]
+        if current.empty:
+            continue
+        season = _season_months(set(current["timestamp"].dt.month))
+        reference = older[older["timestamp"].dt.month.isin(season)]
         results[city_key] = drift.data_drift(reference, current)
     return {"drift": results, "errors": errors}
