@@ -19,11 +19,35 @@ A short daily log of what was done and how far the project has come. See
 | Explainability | Done (SHAP) |
 | Feature store + registry | Done (Hopsworks + local fallback) |
 | Agents | Not started |
-| Automation: hourly ingestion | Live (GitHub Actions, verified) |
+| Automation: hourly ingestion | Live (GitHub Actions, verified); fails loud on cloud outage |
+| Automation: daily training | Runnable in CI (reads store, mirrors champions, artifact) |
+| Collect → learn loop | Connected (training rebuilds from the growing raw group) |
 | Dashboard + deploy | Not started |
 | Report | Draft |
 
 ## Log
+
+### 2026-12-19 — Day 4 (collect → learn loop + runnable CI training)
+- **Training now sources data from the feature store.** It reads the raw-observations
+  group (Hopsworks → local buffer → regenerate-from-backfill as the last resort) and
+  rebuilds features and targets each run, so hourly-ingested data actually reaches the
+  models instead of training forever on the static backfill.
+- **Freshness gate.** The newest timestamp is checked; data older than the archive lag
+  plus a margin is flagged and surfaced, so stale data is never trained on silently.
+- **Continuous backfill.** Backfill now bridges the archive's ~5-day lag with recent
+  forecast-source hours (via the new backup routing, recorded as that source), so history
+  is gap-free up to the present and the loop has no hole.
+- **CI training is runnable and durable.** The daily workflow reads from Hopsworks (not a
+  gitignored local file), champions are saved locally, mirrored to the Hopsworks model
+  registry (best-effort) and uploaded as a build artifact — so champion state survives the
+  ephemeral runner. Registry JSON is never committed to `main`.
+- **Durable-failure signal.** The hourly job now exits non-zero when Hopsworks is
+  configured but unreachable (the runner's local buffer is ephemeral), and uploads the
+  buffer as a safety artifact.
+- **Correctness.** The baseline and every model are now scored on the same hold-out rows,
+  so a missing current value no longer crashes evaluation and the comparison is fair.
+- Workflow hygiene: least-privilege `permissions`, `concurrency`, `timeout-minutes`, and a
+  slim `requirements-training.txt` for the daily job. Full suite green (38 tests).
 
 ### 2026-12-19 — Day 4 (live ingestion hardening)
 - The hourly job now fetches a warm-up tail before the published window and publishes

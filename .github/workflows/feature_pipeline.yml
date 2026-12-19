@@ -5,9 +5,17 @@ on:
     - cron: "0 * * * *"   # every hour
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
+concurrency:
+  group: feature-pipeline
+  cancel-in-progress: false
+
 jobs:
   ingest:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,3 +30,11 @@ jobs:
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
           HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
           AQICN_TOKEN: ${{ secrets.AQICN_TOKEN }}
+      - name: Upload local buffer as a safety mirror
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: feature-buffer
+          path: data/feature_store/
+          if-no-files-found: ignore
+          retention-days: 7

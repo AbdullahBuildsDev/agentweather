@@ -1,0 +1,9 @@
+# Dependencies for the daily training job: data access, classical models, feature store.
+# The heavy families (deep learning, statistical, LLM, dashboard) are not needed here.
+pandas
+numpy
+pyarrow
+python-dotenv
+requests
+scikit-learn
+hopsworks

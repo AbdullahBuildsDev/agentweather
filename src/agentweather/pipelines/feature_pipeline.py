@@ -11,6 +11,8 @@ reachable.
 
 from __future__ import annotations
 
+import sys
+
 from agentweather.config import settings
 from agentweather.data.fetch import fetch_city_recent
 from agentweather.features import engineering
@@ -24,7 +26,11 @@ WARMUP_HOURS = max(max(engineering.LAGS), max(engineering.ROLLING_WINDOWS))
 
 def run(hours: int = RECENT_HOURS) -> dict:
     store = FeatureStore()
-    summary: dict = {"cloud_available": store.cloud_available, "cities": {}}
+    summary: dict = {
+        "cloud_available": store.cloud_available,
+        "cloud_expected": store.cloud_expected,
+        "cities": {},
+    }
 
     for city in settings.CITIES.values():
         raw = fetch_city_recent(city, hours + WARMUP_HOURS)
@@ -45,6 +51,13 @@ def main() -> None:
     print(f"Ingested recent data ({where}):")
     for city, count in summary["cities"].items():
         print(f"  {city}: {count} live feature rows")
+
+    # On a scheduled runner the local buffer is ephemeral: if the cloud was expected but
+    # unreachable, the data was not durably stored. Fail loudly instead of a silent exit 0.
+    if summary["cloud_expected"] and not summary["cloud_available"]:
+        print("ERROR: Hopsworks was configured but unavailable; recent data was not "
+              "persisted to the cloud. Failing so the outage is visible.", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

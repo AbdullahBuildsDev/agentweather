@@ -1,23 +1,41 @@
-name: Training pipeline (daily + on drift)
+name: Training pipeline (daily)
 
 on:
   schedule:
     - cron: "0 2 * * *"   # daily at 02:00 UTC
-  workflow_dispatch: {}    # triggered by the drift agent when drift is detected
+  workflow_dispatch: {}    # also runnable on demand
+
+permissions:
+  contents: read
+
+concurrency:
+  group: training-pipeline
+  cancel-in-progress: false
 
 jobs:
   train:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements-training.txt
       - name: Run training pipeline
         run: python -m agentweather.pipelines.training_pipeline
         env:
           PYTHONPATH: src
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
           HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
+      - name: Upload champion models and metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: champions
+          path: |
+            models/artifacts/
+            reports/model_metrics.csv
+          if-no-files-found: warn
+          retention-days: 30

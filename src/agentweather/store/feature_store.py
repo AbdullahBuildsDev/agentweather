@@ -9,6 +9,7 @@ degrades to local rather than failing.
 from __future__ import annotations
 
 import logging
+import os
 
 import pandas as pd
 
@@ -28,6 +29,15 @@ class FeatureStore:
     @property
     def cloud_available(self) -> bool:
         return self.fs is not None
+
+    @property
+    def cloud_expected(self) -> bool:
+        """Whether Hopsworks credentials are configured, so cloud writes are expected.
+
+        When this is true but ``cloud_available`` is false, a run has failed to persist
+        durably (the local buffer on a CI runner is ephemeral) and should signal that.
+        """
+        return bool(os.getenv("HOPSWORKS_API_KEY") and os.getenv("HOPSWORKS_PROJECT"))
 
     def write(self, name: str, frame: pd.DataFrame, description: str = "") -> int:
         """Buffer locally (always) and insert into Hopsworks when available."""
