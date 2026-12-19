@@ -94,6 +94,14 @@ API_FIELDS: dict[str, str] = {
 PSI_THRESHOLD = 0.2
 MODEL_DRIFT_FACTOR = 1.5
 
+# A target whose best model scores below this R2 on the hold-out is reported as
+# low-skill: it may beat persistence on error yet explain little, so its forecasts are
+# weak and must be surfaced as such rather than presented as confident.
+LOW_SKILL_R2 = 0.3
+
+# Metrics whose values are angles in degrees; evaluated with wrap-aware (circular) error.
+CIRCULAR_METRICS = ["wind_direction"]
+
 # --- Feature groups -----------------------------------------------------------
 FG_RAW = "raw_observations"
 FG_TRAINING = "training_features"

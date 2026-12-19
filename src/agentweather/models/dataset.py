@@ -33,11 +33,18 @@ def load_processed(city_key: str, processed_dir: Path = settings.PROCESSED_DIR) 
 
 
 def time_split(frame: pd.DataFrame,
-               test_fraction: float = settings.TEST_FRACTION) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Split chronologically: oldest rows for training, newest for testing."""
+               test_fraction: float = settings.TEST_FRACTION,
+               purge: int = 0) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Split chronologically: oldest rows for training, newest for testing.
+
+    ``purge`` drops that many rows at the end of the training side so their 24h-ahead
+    targets, which fall inside the test window, do not leak across the boundary.
+    """
     frame = frame.sort_values("timestamp").reset_index(drop=True)
     cut = int(len(frame) * (1 - test_fraction))
-    return frame.iloc[:cut].copy(), frame.iloc[cut:].copy()
+    train = frame.iloc[:max(cut - purge, 0)].copy()
+    test = frame.iloc[cut:].copy()
+    return train, test
 
 
 def make_xy(frame: pd.DataFrame, metric: str) -> tuple[pd.DataFrame, pd.Series]:

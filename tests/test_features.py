@@ -5,6 +5,7 @@ import pandas as pd
 
 from agentweather.config import settings
 from agentweather.features import engineering, fusion, imputation
+from agentweather.features.build import build_features
 
 
 def _frame(hours: int = 72) -> pd.DataFrame:
@@ -65,3 +66,10 @@ def test_out_of_range_values_are_flagged_and_cleared():
     frame.loc[2, "humidity"] = 500
     result = imputation.impute(frame)
     assert bool(result["anomaly_flag"].any())
+
+
+def test_imputed_future_value_is_not_used_as_a_target():
+    frame = _frame(60)
+    frame.loc[50, "temperature"] = np.nan   # short gap -> forward-filled (imputed)
+    built = build_features(frame)
+    assert np.isnan(built["target_temperature"].iloc[26])   # future value (row 50) imputed

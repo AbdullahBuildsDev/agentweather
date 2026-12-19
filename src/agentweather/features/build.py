@@ -11,8 +11,24 @@ from pathlib import Path
 
 import pandas as pd
 
-from agentweather.config import settings
+from agentweather.config import schema, settings
 from agentweather.features import engineering, fusion, imputation
+
+
+def _drop_imputed_targets(frame: pd.DataFrame,
+                          horizon: int = settings.FORECAST_HORIZON_HOURS) -> pd.DataFrame:
+    """Blank targets whose future value was imputed, invalid or missing.
+
+    A target is the metric 24h ahead; if that future value was not a clean observation,
+    the label is not ground truth, so it is dropped rather than learned as if it were.
+    """
+    for metric in [m for m in settings.TARGET_METRICS if f"target_{m}" in frame.columns]:
+        source_col = schema.source_column(metric)
+        if source_col not in frame.columns:
+            continue
+        future_source = frame[source_col].shift(-horizon)
+        frame.loc[future_source.isin(settings.FILLED_SOURCES), f"target_{metric}"] = pd.NA
+    return frame
 
 
 def build_features(frame: pd.DataFrame, with_targets: bool = True) -> pd.DataFrame:
@@ -22,6 +38,7 @@ def build_features(frame: pd.DataFrame, with_targets: bool = True) -> pd.DataFra
     frame = engineering.add_features(frame)
     if with_targets:
         frame = engineering.add_targets(frame)
+        frame = _drop_imputed_targets(frame)
     return frame
 
 

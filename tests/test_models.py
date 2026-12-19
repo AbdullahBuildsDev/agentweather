@@ -46,6 +46,26 @@ def test_scores_are_perfect_for_exact_prediction():
     assert np.isclose(result["r2"], 1.0)
 
 
+def test_circular_scores_treat_wrap_as_a_small_error():
+    y = pd.Series([1.0, 359.0, 180.0])
+    pred = pd.Series([359.0, 1.0, 182.0])
+    assert evaluate.scores(y, pred, circular=True)["rmse"] < evaluate.scores(y, pred)["rmse"]
+    assert evaluate.scores(y, pred, circular=True)["mae"] < 5.0
+
+
+def test_climatology_predicts_the_hour_of_day_mean():
+    ts = pd.date_range("2024-01-01", periods=48, freq="h", tz="UTC")
+    train = pd.DataFrame({"timestamp": ts, "temperature": [float(t.hour) for t in ts]})
+    test = pd.DataFrame({"timestamp": ts[:3], "temperature": [0.0, 0.0, 0.0]})
+    pred = baseline.climatology(train, test, "temperature")
+    assert np.isclose(pred.iloc[0], 0.0) and np.isclose(pred.iloc[1], 1.0)
+
+
+def test_time_split_purges_boundary_rows():
+    train, test = dataset.time_split(_frame(100), test_fraction=0.2, purge=24)
+    assert len(train) == 56 and len(test) == 20
+
+
 def test_classical_models_fit_and_predict():
     train, test = dataset.time_split(_frame())
     x_train, y_train = dataset.make_xy(train, "temperature")

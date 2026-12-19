@@ -1,11 +1,14 @@
-"""Train and evaluate models per city and metric on a time-based split.
+"""Train and evaluate models per city and metric with honest, leakage-safe methodology.
 
 Training data is sourced from the feature store's raw observations (which grow as live
-data is ingested), rebuilt into features and targets. For each city and metric the most
-recent period is held out: we measure the naive persistence baseline, train each model on
-the older period, score it on the hold-out, and promote the best model only if it beats
-the baseline and the current champion. A metrics table is written for the report, the
-winning models are saved locally, and the champions are mirrored to the model registry.
+data is ingested), rebuilt into features and targets. For each city and metric the series
+is split chronologically into train / validation / test with a purge gap at each boundary.
+The model family is chosen on validation, then refit on train+validation and reported on
+the untouched test window alongside two references (persistence and hour-of-day
+climatology). A challenger is promoted only if it beats persistence and the current
+champion scored on the same test window; the shipped model is then refit on all data. Wind
+direction is scored with wrap-aware angular error. A metrics table and a written summary
+are generated from the results, so nothing is hand-maintained.
 """
 
 from __future__ import annotations
@@ -24,54 +27,147 @@ from agentweather.store.feature_store import FeatureStore
 
 log = logging.getLogger(__name__)
 
+HORIZON = settings.FORECAST_HORIZON_HOURS
 
-def evaluate_city_metric(
-        frame: pd.DataFrame, metric: str) -> tuple[list[dict], str, dict, float] | None:
-    """Score the baseline and each model for one city/metric on the same hold-out rows."""
-    train_df, test_df = dataset.time_split(frame)
-    x_train, y_train = dataset.make_xy(train_df, metric)
-    x_test, y_test = dataset.make_xy(test_df, metric)
-    if y_train.empty or y_test.empty:
+
+def evaluate_city_metric(frame: pd.DataFrame, metric: str,
+                         champion_model=None) -> dict | None:
+    """Select on validation, report on test, and decide promotion for one city/metric."""
+    circular = metric in settings.CIRCULAR_METRICS
+    dev, test = dataset.time_split(frame, purge=HORIZON)
+    train, val = dataset.time_split(dev, purge=HORIZON)
+
+    x_train, y_train = dataset.make_xy(train, metric)
+    x_val, y_val = dataset.make_xy(val, metric)
+    x_dev, y_dev = dataset.make_xy(dev, metric)
+    x_test, y_test = dataset.make_xy(test, metric)
+    if y_train.empty or y_val.empty or y_dev.empty or y_test.empty:
         return None
 
-    # Evaluate every model on the rows where the baseline input exists too, so the scores
-    # compare on identical data and a missing current value cannot crash the metric.
-    base_pred = baseline.predict(test_df, metric).reindex(y_test.index)
+    # 1) Choose the model family on the validation split (never on test).
+    val_rmse: dict[str, float] = {}
+    for name, model in classical.build_models().items():
+        model.fit(x_train, y_train)
+        val_rmse[name] = evaluate.scores(y_val, model.predict(x_val), circular)["rmse"]
+    best_name = min(val_rmse, key=val_rmse.get)
+
+    # 2) Report every model and both baselines on identical test rows: those where the
+    #    persistence input (the current value) exists, so a gap cannot skew the comparison.
+    base_pred = baseline.predict(test, metric).reindex(y_test.index)
     valid = base_pred.notna()
     if not valid.any():
         return None
-    x_test, y_test, base_pred = x_test[valid], y_test[valid], base_pred[valid]
+    y_eval = y_test[valid]
+    clim_pred = baseline.climatology(dev, test, metric).reindex(y_test.index)
 
-    scored: dict[str, dict] = {
-        "baseline": {"scores": evaluate.scores(y_test, base_pred), "model": None},
+    report_scores = {
+        "baseline": evaluate.scores(y_eval, base_pred[valid], circular),
+        "climatology": evaluate.scores(y_eval, clim_pred[valid], circular),
     }
     for name, model in classical.build_models().items():
-        model.fit(x_train, y_train)
-        scored[name] = {"scores": evaluate.scores(y_test, model.predict(x_test)), "model": model}
+        model.fit(x_dev, y_dev)
+        pred = pd.Series(model.predict(x_test), index=y_test.index)
+        report_scores[name] = evaluate.scores(y_eval, pred[valid], circular)
 
-    base_rmse = scored["baseline"]["scores"]["rmse"]
-    trained = {name: info for name, info in scored.items() if info["model"] is not None}
-    best_name = min(trained, key=lambda name: trained[name]["scores"]["rmse"])
+    base_rmse = report_scores["baseline"]["rmse"]
+    clim_rmse = report_scores["climatology"]["rmse"]
+    chal_rmse = report_scores[best_name]["rmse"]
+
+    # 3) Compare the challenger against the current champion on the SAME test window.
+    champ_rmse = None
+    if champion_model is not None:
+        champ_pred = pd.Series(champion_model.predict(x_test), index=y_test.index)
+        champ_rmse = evaluate.scores(y_eval, champ_pred[valid], circular)["rmse"]
+    promote = registry.should_promote(chal_rmse, base_rmse, champ_rmse)
+
+    # 4) The shipped model is refit on all available rows.
+    production = classical.build_models()[best_name]
+    x_full, y_full = dataset.make_xy(frame, metric)
+    production.fit(x_full, y_full)
 
     rows = []
-    for name, info in scored.items():
-        beats = info["model"] is not None and info["scores"]["rmse"] < base_rmse
+    for name in ("baseline", "climatology", *classical.build_models()):
+        s = report_scores[name]
+        is_model = name not in ("baseline", "climatology")
         rows.append({
             "city": frame["city"].iloc[0],
             "metric": metric,
             "model": name,
-            **info["scores"],
+            **s,
+            "circular": circular,
+            "baseline_rmse": base_rmse,
+            "climatology_rmse": clim_rmse,
             "is_best": name == best_name,
-            "beats_baseline": beats,
+            "beats_baseline": is_model and s["rmse"] < base_rmse,
+            "beats_climatology": is_model and s["rmse"] < clim_rmse,
+            "low_skill": name == best_name and s["r2"] < settings.LOW_SKILL_R2,
         })
-    return rows, best_name, trained[best_name], base_rmse
+    return {"rows": rows, "best_name": best_name, "production": production,
+            "promote": promote, "chal_rmse": chal_rmse, "base_rmse": base_rmse}
+
+
+def _load_champion(models_dir: Path, city: str, metric: str):
+    entry = registry.champion_entry(city, metric)
+    if not entry:
+        return None
+    path = models_dir / f"{city}__{metric}__{entry['model']}.joblib"
+    return joblib.load(path) if path.exists() else None
+
+
+def _save_champion(models_dir: Path, city: str, metric: str, result: dict) -> None:
+    for stale in models_dir.glob(f"{city}__{metric}__*.joblib"):
+        stale.unlink()
+    path = models_dir / f"{city}__{metric}__{result['best_name']}.joblib"
+    joblib.dump(result["production"], path)
+    registry.set_champion(city, metric, result["best_name"],
+                          result["chal_rmse"], result["base_rmse"])
 
 
 def _publish_training_features(frames: dict[str, pd.DataFrame]) -> None:
-    """Republish the freshly rebuilt training features so the store stays current."""
     store = FeatureStore()
     for frame in frames.values():
         store.write(settings.FG_TRAINING, frame, "Engineered training features and targets")
+
+
+def _write_metrics_markdown(report: pd.DataFrame, path: Path) -> None:
+    best = report[report["is_best"]]
+    n = len(best)
+    beats_p = int(best["beats_baseline"].sum())
+    beats_c = int(best["beats_climatology"].sum())
+    low = int(best["low_skill"].sum())
+
+    lines = [
+        "# Model results",
+        "",
+        ("Best model per city and metric on a time-based hold-out (most recent "
+        f"{int(settings.TEST_FRACTION * 100)}% of history), selected on a separate "
+        "validation split and reported on the untouched test window. Two references are "
+        "shown: naive 24h persistence and an hour-of-day climatology. Wind direction uses "
+        f"wrap-aware angular error. Targets with R2 below {settings.LOW_SKILL_R2} are "
+        "marked low-skill: they may beat persistence on error yet explain little, so their "
+        "forecasts are weak and surfaced as such."),
+        "",
+        "This file is generated by the training pipeline; do not edit it by hand.",
+        "",
+        ("| City | Metric | Best model | RMSE | MAE | R2 | Persistence RMSE | "
+        "Climatology RMSE | Beats persist. | Beats clim. | Skill |"),
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for _, r in best.iterrows():
+        lines.append(
+            f"| {r['city']} | {r['metric']} | {r['model']} | {r['rmse']:.3f} | "
+            f"{r['mae']:.3f} | {r['r2']:.3f} | {r['baseline_rmse']:.3f} | "
+            f"{r['climatology_rmse']:.3f} | {'yes' if r['beats_baseline'] else 'no'} | "
+            f"{'yes' if r['beats_climatology'] else 'no'} | "
+            f"{'low' if r['low_skill'] else 'ok'} |")
+    lines += [
+        "",
+        f"- Beats naive persistence on error: **{beats_p}/{n}**.",
+        f"- Beats the hour-of-day climatology on error: **{beats_c}/{n}**.",
+        (f"- Low-skill targets (R2 < {settings.LOW_SKILL_R2}): **{low}/{n}** — "
+        "forecasts here are weak and flagged in the dashboard and report."),
+    ]
+    path.write_text("\n".join(lines) + "\n")
 
 
 def run(models_dir: Path = settings.MODELS_DIR,
@@ -87,19 +183,18 @@ def run(models_dir: Path = settings.MODELS_DIR,
         if frame is None or frame.empty:
             continue
         for metric in settings.TARGET_METRICS:
-            result = evaluate_city_metric(frame, metric)
+            champion = _load_champion(models_dir, city.key, metric)
+            result = evaluate_city_metric(frame, metric, champion)
             if result is None:
                 continue
-            rows, best_name, best, base_rmse = result
-            all_rows.extend(rows)
-            promoted = registry.register(
-                city.key, metric, best_name, best["scores"]["rmse"], base_rmse)
-            if promoted:
-                path = models_dir / f"{city.key}__{metric}__{best_name}.joblib"
-                joblib.dump(best["model"], path)
+            all_rows.extend(result["rows"])
+            if result["promote"]:
+                _save_champion(models_dir, city.key, metric, result)
 
     report = pd.DataFrame(all_rows)
     report.to_csv(reports_dir / "model_metrics.csv", index=False)
+    if not report.empty:
+        _write_metrics_markdown(report, reports_dir / "model_metrics.md")
 
     _publish_training_features(frames)
     model_store.save(models_dir)
@@ -112,9 +207,11 @@ def main() -> None:
         print("No models were trained (no usable training data).")
         return
     best = report[report["is_best"]]
-    beaten = int(best["beats_baseline"].sum())
+    n = len(best)
     print(report.to_string(index=False))
-    print(f"\nBest model beats naive baseline on {beaten}/{len(best)} city-metric targets")
+    print(f"\nBest model beats persistence on {int(best['beats_baseline'].sum())}/{n}, "
+          f"climatology on {int(best['beats_climatology'].sum())}/{n}; "
+          f"{int(best['low_skill'].sum())}/{n} low-skill")
     stale = " — STALE, check hourly ingestion" if freshness["stale"] else ""
     print(f"Training data freshness: newest {freshness['newest']} "
           f"({freshness['age_days']} days old){stale}")

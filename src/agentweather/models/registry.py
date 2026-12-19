@@ -17,12 +17,15 @@ from agentweather.config import settings
 
 def should_promote(challenger_rmse: float, baseline_rmse: float,
                    champion_rmse: float | None = None) -> bool:
-    """Promote only when the challenger beats the baseline and the current champion."""
+    """Promote only when the challenger beats the baseline and the current champion.
+
+    The caller scores the current champion on the same hold-out as the challenger before
+    passing ``champion_rmse``, so the two are compared on identical data (the hold-out
+    window slides as history grows, and across-run RMSEs are not otherwise comparable).
+    """
     if challenger_rmse >= baseline_rmse:
         return False
-    if champion_rmse is not None and challenger_rmse >= champion_rmse:
-        return False
-    return True
+    return not (champion_rmse is not None and challenger_rmse >= champion_rmse)
 
 
 def load_index(path: Path = settings.REGISTRY_PATH) -> dict:
@@ -34,21 +37,31 @@ def save_index(index: dict, path: Path = settings.REGISTRY_PATH) -> None:
     path.write_text(json.dumps(index, indent=2, sort_keys=True))
 
 
+def champion_entry(city: str, metric: str,
+                   path: Path = settings.REGISTRY_PATH) -> dict | None:
+    """The current champion record for a target, or None if there is no champion yet."""
+    return load_index(path).get(f"{city}__{metric}")
+
+
+def set_champion(city: str, metric: str, model_name: str,
+                 rmse: float, baseline_rmse: float,
+                 path: Path = settings.REGISTRY_PATH) -> None:
+    """Record a target's champion. The caller has already decided it qualifies."""
+    index = load_index(path)
+    index[f"{city}__{metric}"] = {
+        "model": model_name,
+        "rmse": rmse,
+        "baseline_rmse": baseline_rmse,
+    }
+    save_index(index, path)
+
+
 def register(city: str, metric: str, model_name: str,
              challenger_rmse: float, baseline_rmse: float,
              path: Path = settings.REGISTRY_PATH) -> bool:
     """Record the challenger as champion if it qualifies; return whether it was promoted."""
-    index = load_index(path)
-    key = f"{city}__{metric}"
-    champion_rmse = index.get(key, {}).get("rmse")
-
+    champion_rmse = (champion_entry(city, metric, path) or {}).get("rmse")
     if not should_promote(challenger_rmse, baseline_rmse, champion_rmse):
         return False
-
-    index[key] = {
-        "model": model_name,
-        "rmse": challenger_rmse,
-        "baseline_rmse": baseline_rmse,
-    }
-    save_index(index, path)
+    set_champion(city, metric, model_name, challenger_rmse, baseline_rmse, path)
     return True
