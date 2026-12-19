@@ -70,6 +70,11 @@ def load_city_training_frames(store: FeatureStore | None = None,
                     "regenerating from backfill", held)
         backfill.run_backfill()
         raw = _read_local_raw()
+        if raw is not None and not raw.empty:
+            # Seed the raw group with the backfill so later runs read the growing store
+            # instead of re-pulling three years every time: this connects the learn loop.
+            store.write(settings.FG_RAW, raw, description="raw observations (backfill seed)")
+            log.info("seeded '%s' with %d backfilled rows", settings.FG_RAW, len(raw))
 
     if raw is None or raw.empty:
         raise TrainingDataError("no raw observations available to train on")

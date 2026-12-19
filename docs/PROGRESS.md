@@ -22,11 +22,21 @@ A short daily log of what was done and how far the project has come. See
 | Agents | Done (forecast / alert / report / drift LangGraph + Groq; offline-tested) |
 | Automation: hourly ingestion | Live (GitHub Actions, verified); fails loud on cloud outage |
 | Automation: daily training | Runnable in CI (reads store, mirrors champions, artifact) |
-| Collect -> learn loop | Connected (training rebuilds from the growing raw group) |
+| Collect -> learn loop | Connected (raw group seeded from backfill, then grown by live rows) |
 | Dashboard + deploy | Not started |
 | Report | Draft |
 
 ## Log
+
+### 2026-12-20 - Day 5 (connect the learn loop for real)
+The raw-observations group held only a couple of hundred rows, so daily training fell past
+its per-city minimum and re-pulled three years from the backfill every run - the live rows
+the hourly pipeline was accumulating never reached the models. Now when training has to
+regenerate from the backfill it writes that history back into the raw group, so the next
+run reads the growing store and the live rows build on top of it. A one-time
+`pipelines.bootstrap` (and a manual `bootstrap.yml` workflow) does the same seed on demand,
+idempotently, and fails loud if the backfill is empty or a configured cloud seed did not
+run. Two tests cover the seed and the empty-backfill failure.
 
 ### 2026-12-20 - Day 5 (agents run on a schedule and persist their output)
 The agent layer now has somewhere to run and somewhere to write, so a dashboard has real
