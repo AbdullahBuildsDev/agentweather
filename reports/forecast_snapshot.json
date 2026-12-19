@@ -1,0 +1,132 @@
+{
+  "as_of": "",
+  "forecasts": {
+    "islamabad": {
+      "as_of": "2026-12-19T23:00:00+00:00",
+      "horizon_hours": 24,
+      "data_age_hours": 0.6,
+      "stale": false,
+      "metrics": {
+        "aqi": {
+          "value": 152.8351527300801,
+          "model": "ridge",
+          "low_skill": false
+        },
+        "temperature": {
+          "value": 8.63038233089933,
+          "model": "ridge",
+          "low_skill": false
+        },
+        "precipitation": {
+          "value": 0.0,
+          "model": "baseline",
+          "low_skill": true
+        },
+        "precipitation_probability": {
+          "value": 6.546693917171961,
+          "model": "ridge",
+          "low_skill": false
+        },
+        "humidity": {
+          "value": 66.44409596879888,
+          "model": "ridge",
+          "low_skill": false
+        },
+        "uv_index": {
+          "value": 6.886492214735633e-08,
+          "model": "random_forest",
+          "low_skill": false
+        },
+        "wind_speed": {
+          "value": 4.254176744743446,
+          "model": "random_forest",
+          "low_skill": true
+        },
+        "wind_direction": {
+          "value": 323.0,
+          "model": "baseline",
+          "low_skill": true
+        }
+      }
+    },
+    "lahore": {
+      "as_of": "2026-12-19T23:00:00+00:00",
+      "horizon_hours": 24,
+      "data_age_hours": 0.6,
+      "stale": false,
+      "metrics": {
+        "aqi": {
+          "value": 185.34353616330554,
+          "model": "ridge",
+          "low_skill": false
+        },
+        "temperature": {
+          "value": 10.255284634130637,
+          "model": "ridge",
+          "low_skill": false
+        },
+        "precipitation": {
+          "value": 0.04935533485904034,
+          "model": "ridge",
+          "low_skill": true
+        },
+        "precipitation_probability": {
+          "value": 2.993828306691661,
+          "model": "ridge",
+          "low_skill": true
+        },
+        "humidity": {
+          "value": 84.21396577490283,
+          "model": "ridge",
+          "low_skill": false
+        },
+        "uv_index": {
+          "value": 0.0,
+          "model": "random_forest",
+          "low_skill": false
+        },
+        "wind_speed": {
+          "value": 3.594679254222172,
+          "model": "ridge",
+          "low_skill": true
+        },
+        "wind_direction": {
+          "value": 310.0,
+          "model": "baseline",
+          "low_skill": true
+        }
+      }
+    }
+  },
+  "alerts": [
+    {
+      "city": "islamabad",
+      "metric": "aqi",
+      "value": 152.84,
+      "severity": "warning",
+      "audience": "public",
+      "message": "Air quality is unhealthy; everyone should reduce outdoor exertion.",
+      "low_skill": false
+    },
+    {
+      "city": "lahore",
+      "metric": "aqi",
+      "value": 185.34,
+      "severity": "warning",
+      "audience": "public",
+      "message": "Air quality is unhealthy; everyone should reduce outdoor exertion.",
+      "low_skill": false
+    }
+  ],
+  "reports": {
+    "islamabad": "Islamabad, in about 24 hours: temperature around 8.6\u00b0C with 66.4% humidity and air quality near 152.8 US AQI. Precipitation chance 6.5% (around 0.0 mm); winds 4.3 km/h; UV index 0.0. Alerts: Air quality is unhealthy; everyone should reduce outdoor exertion. Note: carried forward from the latest reading (no model): precipitation, wind_direction; low-confidence: precipitation, wind_speed, wind_direction.",
+    "lahore": "Lahore, in about 24 hours: temperature around 10.3\u00b0C with 84.2% humidity and air quality near 185.3 US AQI. Precipitation chance 3.0% (around 0.0 mm); winds 3.6 km/h; UV index 0.0. Alerts: Air quality is unhealthy; everyone should reduce outdoor exertion. Note: carried forward from the latest reading (no model): wind_direction; low-confidence: precipitation, precipitation_probability, wind_speed, wind_direction."
+  },
+  "drift": {},
+  "errors": [
+    "report: LLM unavailable for islamabad; used template",
+    "report: LLM unavailable for lahore; used template",
+    "drift: no raw observations available"
+  ],
+  "snapshot_at": "2026-12-19T23:38:06.944422+00:00"
+}

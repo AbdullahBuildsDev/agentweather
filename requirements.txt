@@ -7,9 +7,6 @@ requests
 
 # ML
 scikit-learn
-statsmodels
-prophet
-tensorflow
 
 # Feature store & registry
 hopsworks
@@ -20,7 +17,6 @@ groq
 
 # Explainability
 shap
-lime
 
 # Dashboard
 streamlit

@@ -28,6 +28,20 @@ A short daily log of what was done and how far the project has come. See
 
 ## Log
 
+### 2026-12-20 - Day 5 (dashboard polish + deploy-ready)
+Reworked the dashboard and made it publishable:
+- Forecast metrics are colour-accented cards (AQI by its US-AQI band, low-skill in amber),
+  aligned on a fixed grid, with the value and unit on one line and the model named below.
+- A "Compare & map" view: a side-by-side table of both cities and a map with each city
+  marker coloured by its forecast value. A "Trend" view plots a metric's forecast over time
+  from the stored history (fills in as hourly runs land).
+- The page reads a committed snapshot (`reports/forecast_snapshot.json`, or a `SNAPSHOT_URL`)
+  when present and only runs the agent graph live as a local fallback - so a published copy
+  needs no store, registry or LLM and cannot break when the cloud quota is used up. The live
+  imports are lazy, and a root `streamlit_app.py` entrypoint plus a slimmed `requirements.txt`
+  (the unused deep/statistical/lime deps removed) make it deployable on Streamlit Cloud.
+- New chart/table/snapshot builders stay Streamlit-free and are unit-tested (84 green).
+
 ### 2026-12-20 - Day 5 (dashboard)
 A Streamlit dashboard (`dashboard/app.py`, launched with `streamlit run`) that runs the
 agent graph on each refresh and shows it in one place: per-metric forecast tiles labelled

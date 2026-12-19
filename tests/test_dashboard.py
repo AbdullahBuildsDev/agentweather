@@ -1,9 +1,10 @@
-"""Dashboard chart and table builders (pure, no Streamlit runtime)."""
+"""Dashboard chart and table builders, and the snapshot round-trip (no Streamlit runtime)."""
 
 import pandas as pd
 import plotly.graph_objects as go
 
-from agentweather.dashboard import charts
+from agentweather.config import settings
+from agentweather.dashboard import charts, snapshot
 
 
 def _metrics() -> pd.DataFrame:
@@ -45,3 +46,48 @@ def test_drift_table_flattens_the_ledger_section():
     table = charts.drift_table(drift)
     assert list(table["status"]) == ["ok", "insufficient_data"]
     assert set(table["metric"]) == {"aqi", "temperature"}
+
+
+def test_aqi_color_follows_the_us_aqi_bands():
+    assert charts.aqi_color(30) == charts.STATUS_COLORS["good"]
+    assert charts.aqi_color(160) == charts.STATUS_COLORS["critical"]
+    assert charts.aqi_color(None) == "#9c9c9c"
+
+
+def _ledger():
+    return {"forecasts": {
+        "islamabad": {"metrics": {"aqi": {"value": 150.0}, "temperature": {"value": 10.0}}},
+        "lahore": {"metrics": {"aqi": {"value": 180.0}, "temperature": {"value": 12.0}}}}}
+
+
+def test_comparison_table_has_one_column_per_city():
+    table = charts.comparison_table(_ledger())
+    assert "Islamabad" in table.columns and "Lahore" in table.columns
+    assert len(table) == len(settings.TARGET_METRICS)
+
+
+def test_city_map_figure_plots_both_cities():
+    fig = charts.city_map_figure(_ledger(), "aqi")
+    assert isinstance(fig, go.Figure)
+    assert len(fig.data[0].lat) == 2
+
+
+def test_history_figure_needs_matching_rows():
+    assert charts.history_figure(pd.DataFrame(), "aqi") is None
+    hist = pd.DataFrame({"city": ["islamabad", "islamabad"],
+                         "generated_at": ["2026-01-01T00:00:00+00:00", "2026-01-02T00:00:00+00:00"],
+                         "aqi": [150.0, 160.0]})
+    assert isinstance(charts.history_figure(hist, "aqi"), go.Figure)
+
+
+def test_snapshot_round_trips_through_a_file(tmp_path):
+    ledger = {"forecasts": {"islamabad": {"metrics": {"aqi": {"value": 150.0}}}},
+              "alerts": [], "errors": []}
+    path = snapshot.write_snapshot(ledger, tmp_path / "snap.json")
+    loaded = snapshot.load_snapshot(path)
+    assert loaded["forecasts"]["islamabad"]["metrics"]["aqi"]["value"] == 150.0
+    assert "snapshot_at" in loaded
+
+
+def test_load_snapshot_returns_none_when_missing(tmp_path):
+    assert snapshot.load_snapshot(tmp_path / "nope.json") is None

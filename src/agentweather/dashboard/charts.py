@@ -10,6 +10,7 @@ from __future__ import annotations
 import pandas as pd
 import plotly.graph_objects as go
 
+from agentweather.agents.report_agent import _UNITS
 from agentweather.config import settings
 
 # Categorical slots 1-2 (validated) for the two cities; a single hue for magnitude.
@@ -76,6 +77,88 @@ def importance_figure(importance: pd.DataFrame, city_key: str, metric: str,
         marker_color=MAGNITUDE_HUE, marker_line_width=0))
     fig.update_layout(xaxis_title="mean |SHAP|")
     return _base_layout(fig, height=max(320, 28 * len(sub)))
+
+
+def aqi_color(value: float | None) -> str:
+    """US-AQI band colour: green / yellow / orange / red (grey when unknown)."""
+    if value is None:
+        return "#9c9c9c"
+    if value <= 50:
+        return STATUS_COLORS["good"]
+    if value <= 100:
+        return STATUS_COLORS["warning"]
+    if value <= 150:
+        return STATUS_COLORS["serious"]
+    return STATUS_COLORS["critical"]
+
+
+def unit(metric: str) -> str:
+    return _UNITS.get(metric, "")
+
+
+def comparison_table(ledger: dict) -> pd.DataFrame:
+    """Current forecast value per metric, one column per city, for a side-by-side view."""
+    forecasts = ledger.get("forecasts", {})
+    rows = []
+    for metric in settings.TARGET_METRICS:
+        row = {"metric": metric.replace("_", " ")}
+        for city_key in settings.CITIES:
+            reading = forecasts.get(city_key, {}).get("metrics", {}).get(metric, {})
+            value = reading.get("value")
+            row[_city_name(city_key)] = ("n/a" if value is None
+                                         else f"{round(value, 1)}{unit(metric)}")
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def history_figure(history: pd.DataFrame, metric: str) -> go.Figure | None:
+    """One metric's forecast value over time, by city - one axis, one line per city."""
+    if history is None or history.empty or metric not in history.columns:
+        return None
+    hist = history.copy()
+    hist["generated_at"] = pd.to_datetime(hist["generated_at"], utc=True)
+    fig = go.Figure()
+    drawn = False
+    for city_key in settings.CITIES:
+        sub = hist[hist["city"] == city_key].sort_values("generated_at")
+        if sub.empty:
+            continue
+        drawn = True
+        fig.add_scatter(x=sub["generated_at"], y=sub[metric], mode="lines+markers",
+                        name=_city_name(city_key),
+                        line={"color": CITY_COLORS.get(city_key, MAGNITUDE_HUE), "width": 2},
+                        marker={"size": 6})
+    if not drawn:
+        return None
+    fig.update_layout(yaxis_title=f"{metric.replace('_', ' ')}{unit(metric)}")
+    return _base_layout(fig)
+
+
+def city_map_figure(ledger: dict, metric: str = "aqi") -> go.Figure | None:
+    """The two cities on a map, each marker coloured by its forecast value."""
+    forecasts = ledger.get("forecasts", {})
+    lats, lons, names, colors, hover = [], [], [], [], []
+    for city_key, city in settings.CITIES.items():
+        reading = forecasts.get(city_key, {}).get("metrics", {}).get(metric, {})
+        value = reading.get("value")
+        lats.append(city.latitude)
+        lons.append(city.longitude)
+        names.append(city.name)
+        colors.append(aqi_color(value) if metric == "aqi" else MAGNITUDE_HUE)
+        shown = "n/a" if value is None else f"{round(value, 1)}{unit(metric)}"
+        hover.append(f"{city.name}: {shown}")
+    if not lats:
+        return None
+    fig = go.Figure(go.Scattermap(
+        lat=lats, lon=lons, text=names, mode="markers+text",
+        marker={"size": 20, "color": colors}, textposition="top center",
+        textfont={"color": TEXT_PRIMARY, "size": 13}, hovertext=hover, hoverinfo="text"))
+    fig.update_layout(
+        map={"style": "carto-positron",
+             "center": {"lat": sum(lats) / len(lats), "lon": sum(lons) / len(lons)},
+             "zoom": 4.2},
+        height=420, margin={"l": 0, "r": 0, "t": 0, "b": 0})
+    return fig
 
 
 def drift_table(drift: dict) -> pd.DataFrame:
