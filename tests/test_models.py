@@ -3,7 +3,10 @@
 import numpy as np
 import pandas as pd
 
+from agentweather.config import settings
+from agentweather.features.build import build_features
 from agentweather.models import baseline, classical, dataset, evaluate
+from agentweather.pipelines import training_pipeline
 
 
 def _frame(rows: int = 200) -> pd.DataFrame:
@@ -73,3 +76,29 @@ def test_classical_models_fit_and_predict():
     for model in classical.build_models().values():
         model.fit(x_train, y_train)
         assert len(model.predict(x_test)) == len(x_test)
+
+
+def _training_frame(rows: int = 400) -> pd.DataFrame:
+    ts = pd.date_range("2024-01-01", periods=rows, freq="h", tz="UTC")
+    rng = np.random.default_rng(1)
+    data = {"timestamp": ts, "city": "testville"}
+    for metric in settings.TARGET_METRICS:
+        data[metric] = rng.uniform(0, 20, rows)
+    data["wind_direction"] = rng.uniform(0, 360, rows)
+    data["temperature"] = 15 + 10 * np.sin(np.arange(rows) * 2 * np.pi / 24)
+    return build_features(pd.DataFrame(data))
+
+
+def test_evaluate_city_metric_selects_reports_and_decides_promotion():
+    result = training_pipeline.evaluate_city_metric(_training_frame(), "temperature")
+    assert result is not None
+    assert result["best_name"] in classical.build_models()
+    assert {r["model"] for r in result["rows"]} == {
+        "baseline", "climatology", *classical.build_models()}
+    assert isinstance(result["promote"], bool)
+
+
+def test_evaluate_uses_angular_error_for_wind_direction():
+    result = training_pipeline.evaluate_city_metric(_training_frame(), "wind_direction")
+    assert result is not None
+    assert all(r["circular"] for r in result["rows"])

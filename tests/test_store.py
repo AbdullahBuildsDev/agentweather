@@ -47,6 +47,11 @@ def test_register_keeps_better_champion():
         assert registry.load_index(path)["isb__temperature"]["model"] == "ridge"
 
 
-def test_feature_store_without_cloud_uses_local():
-    store = FeatureStore(use_cloud=False)
-    assert store.cloud_available is False
+def test_feature_store_without_cloud_uses_local(monkeypatch):
+    import agentweather.store.feature_store as fs_mod
+    with tempfile.TemporaryDirectory() as tmp:
+        monkeypatch.setattr(fs_mod, "LocalStore", lambda: LocalStore(Path(tmp)))
+        store = FeatureStore(use_cloud=False)
+        assert store.cloud_available is False
+        store.write("g", _frame([1.0, 2.0]))
+        assert store.read("g")["temperature"].tolist() == [1.0, 2.0]
