@@ -11,11 +11,14 @@ import sys
 
 from langgraph.graph import END, START, StateGraph
 
+from agentweather.agents import persist
 from agentweather.agents.alert_agent import alert_node
 from agentweather.agents.drift_agent import drift_node
 from agentweather.agents.forecast_agent import forecast_node
 from agentweather.agents.report_agent import report_node
 from agentweather.agents.state import ForecastLedger, new_ledger
+from agentweather.config import settings
+from agentweather.store import model_store
 
 
 def build_graph():
@@ -39,6 +42,9 @@ def run(as_of: str | None = None) -> ForecastLedger:
 
 
 def main() -> None:
+    # Restore the champion bundle first: a fresh runner has no local artifacts, so without
+    # this every metric would silently fall back to the baseline.
+    print(f"champion restore: {model_store.load()}")
     ledger = run()
     print(f"Forecast as of {ledger.get('as_of') or 'latest'}")
     for city_key, report in ledger.get("reports", {}).items():
@@ -48,9 +54,13 @@ def main() -> None:
     print(f"\n{len(alerts)} alert(s); {len(errors)} error(s).")
     for err in errors:
         print(f"  ! {err}")
+
     # Fail loud: a run that produced no forecast at all is a failure, not a quiet success.
     if not ledger.get("forecasts"):
         sys.exit(1)
+
+    written = persist.persist(ledger)
+    print(f"persisted {written} forecast row(s) to '{settings.FG_FORECASTS}'")
 
 
 if __name__ == "__main__":

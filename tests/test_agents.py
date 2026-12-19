@@ -10,6 +10,7 @@ from agentweather.agents import (
     drift_agent,
     forecast_agent,
     graph,
+    persist,
     report_agent,
 )
 from agentweather.config import settings
@@ -187,6 +188,43 @@ def test_psi_is_insufficient_for_a_zero_inflated_reference():
     ref = pd.Series([0.0] * 190 + list(np.linspace(1, 10, 10)))
     cur = pd.Series(list(np.linspace(1, 10, 60)))   # all non-zero: a genuine shift
     assert np.isnan(drift.psi(ref, cur))
+
+
+# --- persistence --------------------------------------------------------------
+
+def _forecast_ledger():
+    return {"forecasts": {"islamabad": {
+        "as_of": "2026-01-01T00:00:00+00:00", "horizon_hours": 24,
+        "stale": False, "data_age_hours": 1.0,
+        "metrics": {"aqi": {"value": 160.0, "model": "ridge"},
+                    "temperature": {"value": 10.0, "model": "baseline"}}}}}
+
+
+def test_persist_flattens_the_ledger_into_one_row_per_city():
+    df = persist.forecast_rows(_forecast_ledger())
+    assert len(df) == 1
+    row = df.iloc[0]
+    assert row["city"] == "islamabad"
+    assert row["aqi"] == 160.0 and row["aqi_model"] == "ridge"
+    # the row is keyed by the time it is a forecast for: run time + 24h
+    assert pd.Timestamp(row["timestamp"]) == pd.Timestamp("2026-01-02T00:00:00+00:00")
+
+
+def test_persist_writes_through_the_store():
+    written = {}
+
+    class FakeStore:
+        def write(self, name, frame, description=""):
+            written[name] = frame
+            return len(frame)
+
+    count = persist.persist(_forecast_ledger(), store=FakeStore())
+    assert count == 1
+    assert settings.FG_FORECASTS in written
+
+
+def test_persist_of_an_empty_ledger_writes_nothing():
+    assert persist.persist({"forecasts": {}}, store=None) == 0
 
 
 # --- graph end to end ---------------------------------------------------------

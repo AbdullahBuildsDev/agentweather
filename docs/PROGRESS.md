@@ -28,6 +28,21 @@ A short daily log of what was done and how far the project has come. See
 
 ## Log
 
+### 2026-12-20 - Day 5 (agents run on a schedule and persist their output)
+The agent layer now has somewhere to run and somewhere to write, so a dashboard has real
+data to read:
+- **Forecasts are persisted.** `agents/persist.py` flattens each run's ledger into one row
+  per city, keyed by the time it forecasts for (run time + 24h), with the predicted value
+  and the model behind it per metric, the staleness flag and the generation time. Rows go
+  through the feature store into the `forecasts` group (local buffer always, Hopsworks when
+  reachable) - the previously unused `FG_FORECASTS`.
+- **Champions are restored before forecasting.** `graph.main` now restores the champion
+  bundle first; a fresh runner would otherwise have no local artifacts and fall back to the
+  baseline for every metric.
+- **An hourly workflow runs it.** `.github/workflows/agents.yml` runs the graph each hour
+  (20 minutes past, after ingestion), with its own slim `requirements-agents.txt`. The run
+  exits non-zero if no forecast could be produced.
+
 ### 2026-12-20 - Day 5 (drift: season-aware reference)
 Data drift was comparing the recent week against all earlier history, so ordinary weather
 seasonality (a winter week against three years of mixed seasons) could register as drift.

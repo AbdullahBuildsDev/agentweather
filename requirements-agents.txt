@@ -1,0 +1,13 @@
+# Dependencies for the scheduled agent run. Reads live features and champions from the
+# store, runs the forecast/alert/report/drift graph and writes forecasts back, so it needs
+# the store client (with the delta-rs writer), the model stack and the agent libraries.
+pandas
+numpy
+pyarrow
+python-dotenv
+requests
+hopsworks[python]
+scikit-learn
+joblib
+langgraph
+groq
