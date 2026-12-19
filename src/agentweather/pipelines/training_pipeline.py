@@ -14,7 +14,6 @@ are generated from the results, so nothing is hand-maintained.
 from __future__ import annotations
 
 import logging
-import os
 import sys
 from pathlib import Path
 
@@ -166,8 +165,7 @@ def run(models_dir: Path = settings.MODELS_DIR,
 
     # Restore the champions (and registry index) so the promotion gate compares against the
     # real current champions on a fresh runner, and non-promoted targets keep their model.
-    had_local = settings.REGISTRY_PATH.exists()
-    restored = model_store.load(models_dir)
+    restore_status = model_store.load(models_dir)
 
     frames, freshness = training_data.load_city_training_frames()
 
@@ -197,15 +195,14 @@ def run(models_dir: Path = settings.MODELS_DIR,
         report.to_csv(reports_dir / "model_metrics.csv", index=False)
         _write_metrics_markdown(report, reports_dir / "model_metrics.md")
 
-    # Publish to the cloud registry only when the bundle would be complete. If the cloud was
-    # expected but the prior champions could not be restored and none were held locally, the
-    # artifacts here cover only this run's promotions; publishing would overwrite the full
-    # cloud bundle with a partial one, so skip it and signal the failure instead.
-    cloud_expected = bool(os.getenv("HOPSWORKS_API_KEY") and os.getenv("HOPSWORKS_PROJECT"))
+    # Publish to the cloud registry unless an existing bundle could not be restored: there the
+    # artifacts here cover only this run's promotions, so publishing would overwrite the full
+    # cloud bundle with a partial one. A first-run bootstrap ("missing") and a local-only run
+    # ("offline") both publish normally, so the loop is never stuck waiting for a bundle.
     publish_ok = True
-    if cloud_expected and not restored and not had_local:
-        log.error("champion registry could not be restored from the cloud; keeping local "
-                  "artifacts and skipping the cloud publish to avoid a partial bundle")
+    if restore_status == "error":
+        log.error("an existing champion bundle could not be restored from the cloud; keeping "
+                  "local artifacts and skipping the cloud publish to avoid a partial bundle")
         publish_ok = False
     else:
         model_store.save(models_dir)

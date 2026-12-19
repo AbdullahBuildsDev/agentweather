@@ -37,23 +37,29 @@ class LocalStore:
             inc = frame.set_index(keys)
             old = existing.set_index(keys)
             merged = inc.combine_first(old)
-            # Keep each metric's source label describing the value that actually survived:
-            # where the incoming value was missing and a stored value was kept, keep the
-            # stored source too, so a present value is never left labelled "missing".
+
+            def _present(df: pd.DataFrame, col: str) -> pd.Series:
+                if col in df.columns:
+                    return df[col].notna().reindex(merged.index, fill_value=False)
+                return pd.Series(False, index=merged.index)
+
+            def _col(df: pd.DataFrame, col: str) -> pd.Series:
+                if col in df.columns:
+                    return df[col].reindex(merged.index)
+                return pd.Series(pd.NA, index=merged.index)
+
+            # Keep each metric's source label describing the value that actually survived the
+            # merge: take the incoming label only for a row the incoming frame carries whose
+            # value won (present, or a genuinely new missing with no stored value); otherwise
+            # keep the stored label, so a present value is never relabelled and a stored-only
+            # row's imputed/invalid/missing label is not wiped to null.
+            in_incoming = pd.Series(merged.index.isin(inc.index), index=merged.index)
             for metric in settings.TARGET_METRICS:
                 src = schema.source_column(metric)
                 if metric not in merged.columns or src not in merged.columns:
                     continue
-                inc_present = (inc[metric].notna().reindex(merged.index, fill_value=False)
-                               if metric in inc.columns else False)
-                old_present = (old[metric].notna().reindex(merged.index, fill_value=False)
-                               if metric in old.columns else False)
-                kept_old = ~inc_present & old_present
-                old_src = (old[src].reindex(merged.index) if src in old.columns
-                           else pd.Series(index=merged.index, dtype=object))
-                inc_src = (inc[src].reindex(merged.index) if src in inc.columns
-                           else pd.Series(index=merged.index, dtype=object))
-                merged[src] = old_src.where(kept_old, inc_src)
+                use_inc = in_incoming & (_present(inc, metric) | ~_present(old, metric))
+                merged[src] = _col(inc, src).where(use_inc, _col(old, src))
             frame = merged.reset_index()
         frame.to_parquet(path, index=False)
         return len(frame)

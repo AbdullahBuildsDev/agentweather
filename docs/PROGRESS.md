@@ -27,6 +27,20 @@ A short daily log of what was done and how far the project has come. See
 
 ## Log
 
+### 2026-12-19 — Day 4 (CI was red; first-run bootstrap deadlock)
+A final read-only audit caught two real blockers the earlier commits introduced:
+- **CI had been red since lint became blocking.** `ruff check .` failed on the EDA
+  notebook's import order, so the test step was skipped and pytest had not run in CI. Fixed
+  the notebook's imports; `ruff check .` over the whole repo is now clean.
+- **First-run publish deadlock.** The safe-publish guard skipped the cloud push whenever the
+  champion bundle could not be restored — but a fresh project has no bundle yet, so every run
+  would skip and exit non-zero forever. `model_store.load` now returns a status: a *missing*
+  bundle (first run) and an *offline* run both publish normally; only a genuine restore
+  *error* (a bundle exists but would not download) blocks the publish.
+- **Merge-label edge cases.** A stored-only row (outside the write's window) now keeps its
+  own `invalid`/`imputed`/`missing` label instead of having it wiped to null, and the label
+  loop no longer trips a boolean/int type error when a metric column is absent.
+
 ### 2026-12-19 — Day 4 (model-selection and baseline correctness, round 3)
 Fixed the remaining valid audit findings on the training side:
 - **Champion no longer freezes.** When the winning family is the champion's own, it is now

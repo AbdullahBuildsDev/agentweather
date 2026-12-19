@@ -58,6 +58,20 @@ def test_merge_keeps_source_label_matching_the_surviving_value():
         assert out[src].tolist() == ["open_meteo", "open_meteo"]
 
 
+def test_merge_keeps_source_label_for_rows_outside_the_incoming_window():
+    with tempfile.TemporaryDirectory() as tmp:
+        store = LocalStore(Path(tmp))
+        # ts0 is a genuinely missing value, correctly labelled "invalid".
+        store.write("g", _frame_src([float("nan"), 2.0], ["invalid", "open_meteo"]))
+        later = _frame_src([5.0], ["open_meteo"])
+        later["timestamp"] = [pd.Timestamp("2024-01-01 01:00", tz="UTC")]  # covers ts1 only
+        store.write("g", later)
+        out = store.read("g").sort_values("timestamp")
+        src = schema.source_column("temperature")
+        # ts0 is outside this write's window: its "invalid" label must survive, not go null.
+        assert out[src].tolist() == ["invalid", "open_meteo"]
+
+
 def test_local_store_read_missing_is_none():
     with tempfile.TemporaryDirectory() as tmp:
         assert LocalStore(Path(tmp)).read("absent") is None

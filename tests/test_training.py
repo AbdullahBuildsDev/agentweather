@@ -74,20 +74,29 @@ def test_model_store_save_returns_false_when_cloud_unreachable(tmp_path, monkeyp
     assert model_store.save(tmp_path) is False
 
 
-def test_run_skips_cloud_publish_when_restore_fails_and_nothing_local(tmp_path, monkeypatch):
-    # Cloud expected, champions could not be restored, and no local registry: publishing now
-    # would push only this run's targets, so the run must skip the push and signal failure
-    # instead of overwriting the complete cloud bundle with a partial one.
-    monkeypatch.setenv("HOPSWORKS_API_KEY", "key")
-    monkeypatch.setenv("HOPSWORKS_PROJECT", "proj")
-    monkeypatch.setattr(training_pipeline.settings, "REGISTRY_PATH", tmp_path / "absent.json")
-    monkeypatch.setattr(training_pipeline.model_store, "load", lambda *_a, **_k: False)
+def _run_with_restore(tmp_path, monkeypatch, status):
     monkeypatch.setattr(training_pipeline.training_data, "load_city_training_frames",
                         lambda *_a, **_k: ({}, {"stale": False, "newest": "n", "age_days": 0}))
+    monkeypatch.setattr(training_pipeline.model_store, "load", lambda *_a, **_k: status)
     saved = {"called": False}
     monkeypatch.setattr(training_pipeline.model_store, "save",
                         lambda *_a, **_k: saved.__setitem__("called", True) or True)
     _report, _fresh, publish_ok = training_pipeline.run(
         models_dir=tmp_path / "m", reports_dir=tmp_path / "r")
+    return publish_ok, saved["called"]
+
+
+def test_run_skips_cloud_publish_when_an_existing_bundle_cannot_be_restored(tmp_path, monkeypatch):
+    # A bundle exists but the restore failed: publishing now would push only this run's
+    # targets, so the run must skip the push and signal failure instead of overwriting it.
+    publish_ok, saved = _run_with_restore(tmp_path, monkeypatch, "error")
     assert publish_ok is False
-    assert saved["called"] is False
+    assert saved is False
+
+
+def test_run_publishes_on_first_run_bootstrap(tmp_path, monkeypatch):
+    # No bundle exists yet ("missing"): the run must publish so the loop is never stuck
+    # waiting for a bundle that only a publish can create.
+    publish_ok, saved = _run_with_restore(tmp_path, monkeypatch, "missing")
+    assert publish_ok is True
+    assert saved is True
