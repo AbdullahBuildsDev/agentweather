@@ -14,7 +14,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements-pipeline.txt
       - name: Run feature pipeline
         run: python -m agentweather.pipelines.feature_pipeline
         env:

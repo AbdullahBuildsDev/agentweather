@@ -1,0 +1,7 @@
+# Slim dependencies for the scheduled ingestion job (keeps the hourly run fast).
+pandas
+numpy
+pyarrow
+python-dotenv
+requests
+hopsworks

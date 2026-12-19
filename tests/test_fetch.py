@@ -23,3 +23,12 @@ def test_fields_grouped_under_their_primary_source():
     grouped = fetch._fields_by_source()
     flat = [field for fields in grouped.values() for field in fields]
     assert sorted(flat) == sorted(settings.API_FIELDS.values())
+
+
+def test_recent_fetch_routes_archive_metrics_to_forecast():
+    grouped = fetch._recent_fields_by_source()
+    flat = [field for fields in grouped.values() for field in fields]
+    assert sorted(flat) == sorted(settings.API_FIELDS.values())
+    # the archive lags, so no recent field is requested from it
+    assert settings.SRC_ARCHIVE not in grouped
+    assert settings.API_FIELDS["temperature"] in grouped[settings.SRC_FORECAST]

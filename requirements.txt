@@ -1,6 +1,7 @@
 # Core
 pandas
 numpy
+pyarrow
 python-dotenv
 requests
 

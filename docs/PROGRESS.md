@@ -19,7 +19,7 @@ A short daily log of what was done and how far the project has come. See
 | Explainability | Done (SHAP) |
 | Feature store + registry | Done (Hopsworks + local fallback) |
 | Agents | Not started |
-| Automation (Actions wired) | Not started |
+| Automation: hourly ingestion | Code done (needs GitHub secrets) |
 | Dashboard + deploy | Not started |
 | Report | Draft |
 
@@ -107,3 +107,17 @@ A short daily log of what was done and how far the project has come. See
   only if it beats both the champion and the naive baseline; wired into training.
 - 5 store tests pass (upsert, missing read, promotion gate, champion keep, local fallback).
 - Next: the agent layer (LangGraph forecast/alert/report/drift + Groq LLM wrapper).
+
+### 2026-12-19 — Day 3 (hourly ingestion)
+- `fetch_city_recent`: pulls the latest hours from the forecast/air-quality sources
+  (the archive lags ~5 days), documented as the recent-data source, not a silent swap.
+- `feature_pipeline`: fetch recent -> engineer live features -> upsert the raw and live
+  feature groups to the store (local always, Hopsworks when reachable).
+- Verified live for both cities: recent 48h ingested to Hopsworks + local; the live
+  feature group inserts cleanly once created.
+- Slim `requirements-pipeline.txt` keeps the hourly GitHub Action fast; workflow updated.
+- 24 tests pass across fetch, features, models, explainability and store.
+- Remaining to make it self-run: add the repo's GitHub Actions secrets
+  (`HOPSWORKS_API_KEY`, `HOPSWORKS_PROJECT`, `GROQ_API_KEY`), then the hourly schedule
+  collects on its own.
+- Next: the agent layer, then the dashboard and final report.
