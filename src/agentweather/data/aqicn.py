@@ -1,4 +1,4 @@
-"""AQICN (WAQI) client — optional secondary AQI source, not currently wired in.
+"""AQICN (WAQI) client - optional secondary AQI source, not currently wired in.
 
 AQI is sourced from Open-Meteo's air-quality model (see ``config.settings.METRIC_SOURCES``).
 AQICN was evaluated as a backup but left unwired: its readings can lag, and surfacing a

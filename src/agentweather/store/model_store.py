@@ -47,26 +47,27 @@ def save(models_dir: Path = settings.MODELS_DIR) -> bool:
 def load(models_dir: Path = settings.MODELS_DIR) -> str:
     """Restore the latest champion bundle from Hopsworks into ``models_dir``.
 
-    Returns the outcome so the caller can tell apart the three cases that matter for whether
-    it is safe to publish afterwards:
+    Returns the outcome so the caller can tell apart the cases that matter for whether it is
+    safe to publish afterwards:
 
-    - ``"offline"`` — the cloud is not configured or not reachable (local-only run).
-    - ``"missing"`` — connected, but no bundle exists yet (first-run bootstrap).
-    - ``"restored"`` — an existing bundle was downloaded into ``models_dir``.
-    - ``"error"`` — a bundle exists but could not be downloaded; publishing now would risk
-      overwriting it with a partial one, so the caller should not publish.
+    - ``"offline"`` - the cloud is not configured or not reachable (local-only run).
+    - ``"missing"`` - connected, but no bundle exists yet (first-run bootstrap).
+    - ``"restored"`` - the latest bundle version was downloaded into ``models_dir``.
+    - ``"error"`` - a bundle exists but could not be listed or downloaded; publishing now
+      would risk overwriting it with a partial one, so the caller should not publish.
+
+    Only an empty version list means "missing"; any other failure (auth, network, a cloud
+    error) maps to "error", so a transient problem never masquerades as a first run.
     """
     project = hopsworks_client.connect()
     if project is None:
         return "offline"
     try:
         registry = project.get_model_registry()
-        try:
-            model = registry.get_model(MODEL_BUNDLE)
-        except Exception:  # noqa: BLE001 - no bundle registered yet: first-run bootstrap
-            model = None
-        if model is None:
+        versions = registry.get_models(MODEL_BUNDLE)
+        if not versions:
             return "missing"
+        model = max(versions, key=lambda m: m.version)
         downloaded = Path(model.download())
         models_dir.mkdir(parents=True, exist_ok=True)
         for item in downloaded.glob("*"):

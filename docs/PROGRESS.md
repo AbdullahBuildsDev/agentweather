@@ -18,43 +18,64 @@ A short daily log of what was done and how far the project has come. See
 | Models + evaluation | Done (val-selected, test-reported, refit; honest 14/16, 7 low-skill) |
 | Explainability | Done (SHAP; robust to dropped columns) |
 | Feature store + registry | Done (Hopsworks + local fallback) |
-| Inference path | Done (champion → baseline fallback → empty+flag, never invented) |
+| Inference path | Done (champion -> baseline fallback -> empty+flag, never invented) |
 | Agents | Done (forecast / alert / report / drift LangGraph + Groq; offline-tested) |
 | Automation: hourly ingestion | Live (GitHub Actions, verified); fails loud on cloud outage |
 | Automation: daily training | Runnable in CI (reads store, mirrors champions, artifact) |
-| Collect → learn loop | Connected (training rebuilds from the growing raw group) |
+| Collect -> learn loop | Connected (training rebuilds from the growing raw group) |
 | Dashboard + deploy | Not started |
 | Report | Draft |
 
 ## Log
 
-### 2026-12-20 — Day 5 (Phase 7: the agent layer)
-Built the "Act" layer — four LangGraph nodes over one shared Forecast Ledger, wired linearly
-(forecast → alert → report → drift) so each step sees the previous results.
+### 2026-12-20 - Day 5 (agent-layer hardening)
+Tightened the new agent layer against the reliability policy, with a test for each case:
+- **No invented champion input.** Inference now declines the champion when a required
+  feature is missing from the live row (the pipeline's median imputer would otherwise fill
+  it silently); it falls back to the baseline on the real current value instead. Champion
+  output is clipped to each metric's physical range and rejected if non-finite.
+- **No false alerts from a NaN.** The alert node skips a missing or non-finite value rather
+  than letting `nan < threshold` (which is False) fire the rule.
+- **Drift is honest about zero-inflated series.** When the reference collapses to a single
+  PSI bin (a near-constant or heavily zero-inflated metric such as hourly precipitation),
+  drift is reported as `insufficient_data`, not a false "no drift".
+- **Failures are visible.** The report node records LLM-unavailable and per-city failures in
+  the ledger, the template now states when a value was carried forward or is low-confidence,
+  and `graph.main` exits non-zero when no forecast could be produced. The alert and report
+  nodes are guarded so one failure cannot discard the whole run.
+- **Model restore fetches the latest bundle.** `model_store.load` now lists the bundle's
+  versions and restores the newest (it was defaulting to version 1), and only an empty list
+  counts as "missing" - a transient cloud error maps to "error" so a partial bundle is never
+  published over the complete one.
+- Normalised docs and comments to plain ASCII punctuation. Suite is 65 green, `ruff` clean.
+
+### 2026-12-20 - Day 5 (Phase 7: the agent layer)
+Built the "Act" layer - four LangGraph nodes over one shared Forecast Ledger, wired linearly
+(forecast -> alert -> report -> drift) so each step sees the previous results.
 - **Inference path** (`models/inference.py`): serves a 24h-ahead forecast from the latest
-  live features — the champion model where one is registered and present, the naive baseline
+  live features - the champion model where one is registered and present, the naive baseline
   otherwise, and an empty, flagged value when neither is possible. A number is never invented.
   Low-skill targets are marked from the last metrics report.
 - **Forecast agent** loads the live feature group per city and runs the inference path;
   a city that cannot be forecast is recorded in the ledger's `errors`, not dropped.
 - **Alert agent** applies fixed hazard rules (`settings.ALERT_RULES`) for public, sensitive
   groups and outdoor workers, keeping the most severe rule per metric; nothing is invented.
-- **Report agent** asks Groq (`gpt-oss-120b` → `gpt-oss-20b`) to phrase a news-style summary
+- **Report agent** asks Groq (`gpt-oss-120b` -> `gpt-oss-20b`) to phrase a news-style summary
   from the real numbers, and falls back to a deterministic template built from the same
-  numbers when the LLM is unavailable — so a report is always produced and always factual.
+  numbers when the LLM is unavailable - so a report is always produced and always factual.
 - **Drift agent** computes per-metric PSI (`monitoring/drift.py`) between the last week and
   older history, reporting `insufficient_data` instead of a false "no drift".
 - Ran the graph end to end offline: real champion forecasts for both cities, AQI alerts
   fired, reports written from the template (no key set). Eight new agent tests; the whole
   suite is 61 green and `ruff check .` is clean.
 
-### 2026-12-19 — Day 4 (CI was red; first-run bootstrap deadlock)
-A final read-only audit caught two real blockers the earlier commits introduced:
+### 2026-12-19 - Day 4 (CI was red; first-run bootstrap deadlock)
+Two blockers the earlier commits had introduced, now fixed:
 - **CI had been red since lint became blocking.** `ruff check .` failed on the EDA
   notebook's import order, so the test step was skipped and pytest had not run in CI. Fixed
   the notebook's imports; `ruff check .` over the whole repo is now clean.
 - **First-run publish deadlock.** The safe-publish guard skipped the cloud push whenever the
-  champion bundle could not be restored — but a fresh project has no bundle yet, so every run
+  champion bundle could not be restored - but a fresh project has no bundle yet, so every run
   would skip and exit non-zero forever. `model_store.load` now returns a status: a *missing*
   bundle (first run) and an *offline* run both publish normally; only a genuine restore
   *error* (a bundle exists but would not download) blocks the publish.
@@ -62,8 +83,8 @@ A final read-only audit caught two real blockers the earlier commits introduced:
   own `invalid`/`imputed`/`missing` label instead of having it wiped to null, and the label
   loop no longer trips a boolean/int type error when a metric column is absent.
 
-### 2026-12-19 — Day 4 (model-selection and baseline correctness, round 3)
-Fixed the remaining valid audit findings on the training side:
+### 2026-12-19 - Day 4 (model-selection and baseline correctness, round 3)
+Fixed the remaining correctness issues on the training side:
 - **Champion no longer freezes.** When the winning family is the champion's own, it is now
   re-shipped (refit on the newer data) instead of being rejected because its RMSE ties the
   champion's; a different family still has to strictly beat the champion. A champion whose
@@ -75,21 +96,21 @@ Fixed the remaining valid audit findings on the training side:
 - **Fair climatology for wind direction.** The hour-of-day climatology now uses the circular
   mean of the angles for a circular metric, not the arithmetic mean. The wind-direction
   climatology RMSE dropped from ~117/103 to ~77/87, and both wind-direction rows now
-  correctly show "beats climatology: no" — the honest count is 13/16, not 15/16.
+  correctly show "beats climatology: no" - the honest count is 13/16, not 15/16.
 - **Source label follows the value.** On a merge, a stored value that survives keeps its own
   source label instead of taking an incoming `missing`, locally and (for the write's own
   keys) on the cloud upsert, so an outage can neither erase a value nor mislabel it.
 - A run that finds no usable data no longer overwrites the last good metrics table.
 
-### 2026-12-19 — Day 4 (collection was not persisting to the cloud)
+### 2026-12-19 - Day 4 (collection was not persisting to the cloud)
 Reading the live GitHub Actions logs (not just the code) surfaced the real problem: the
 hourly job reported success but **both cloud inserts failed every run** and the data only
 reached the runner's ephemeral local buffer.
-- **Root cause 1 — missing writer.** The slim pipeline installed bare `hopsworks`, so the
+- **Root cause 1 - missing writer.** The slim pipeline installed bare `hopsworks`, so the
   non-Spark client had no delta-rs writer and every insert raised *"Delta Lake (deltalake)
-  … required … install 'hops-deltalake'"*. Fixed by installing the `hopsworks[python]`
+  ... required ... install 'hops-deltalake'"*. Fixed by installing the `hopsworks[python]`
   extra (it pulls `hops-deltalake`) in both the pipeline and training requirements.
-- **Root cause 2 — schema drift.** The v1 raw group's schema no longer matched the frame
+- **Root cause 2 - schema drift.** The v1 raw group's schema no longer matched the frame
   (*"Features are not compatible with Feature Group schema"*). The move to feature-group
   **version 2** (fresh groups that infer the new per-metric schema) resets this.
 - **Why it looked green.** The old code swallowed the insert error and the fail-loud check
@@ -100,14 +121,14 @@ reached the runner's ephemeral local buffer.
 - Forecasts were never affected: training regenerates from the Open-Meteo backfill, so it
   always trained on real, current data; what was missing was durable live collection.
 
-### 2026-12-19 — Day 4 (foundation hardening, round 2)
-A second audit found real gaps in the round-1 design; fixed:
+### 2026-12-19 - Day 4 (foundation hardening, round 2)
+Closed real gaps in the round-1 design:
 - **Champion gate actually works in CI.** `model_store.load()` now runs at the start of
   training, restoring the champions (and index) so the gate compares against the real
-  current champions on a fresh runner — before, nothing restored them and every run
+  current champions on a fresh runner - before, nothing restored them and every run
   promoted anything beating persistence.
 - **Fair champion comparison.** The champion is compared by its registered config retrained
-  on the same dev split and scored on the same test rows as the challenger — never the
+  on the same dev split and scored on the same test rows as the challenger - never the
   shipped all-data model scored in-sample on itself.
 - **Climatology is part of the promotion gate.** A model must beat both persistence and the
   hour-of-day climatology to be promoted; weak models fall back to the baseline.
@@ -118,13 +139,13 @@ A second audit found real gaps in the round-1 design; fixed:
 - **Outage safety.** `align_hourly` guards the empty frame, and the hourly job isolates each
   city, so one source failure no longer aborts the whole run.
 - **Cloud write is verified.** Feature groups are version 2 (the new per-metric schema), and
-  the hourly job fails loudly if a cloud insert fails — not only on a login failure.
+  the hourly job fails loudly if a cloud insert fails - not only on a login failure.
 - **Circular R2** uses the circular mean of angles (the mean of 350 and 10 is 0, not 180).
 - Stable sort in the backfill bridge; `explain.py` reads from the store; CI lint (`ruff`) is
   now blocking; removed the costly daily re-publish of the full training set.
 - Corrected earlier PROGRESS overstatements (champion restore; `anomaly_flag` origin).
 
-### 2026-12-19 — Day 4 (honest evaluation + methodology)
+### 2026-12-19 - Day 4 (honest evaluation + methodology)
 Re-ran training after the methodology fixes. The headline number changed, as it should.
 - **Validation split + refit.** The model family is now chosen on a separate validation
   split and reported on the untouched test window; the shipped model is refit on all data
@@ -144,7 +165,7 @@ Re-ran training after the methodology fixes. The headline number changed, as it 
   climatology on 15/16; 6/16 are low-skill (precipitation, most wind, one precip-prob).**
   These are reported as weak rather than presented as wins.
 
-### 2026-12-19 — Day 4 (hygiene)
+### 2026-12-19 - Day 4 (hygiene)
 - Reconciled the AQICN inconsistency: AQI uses Open-Meteo only (no silent backup; empty +
   flagged on failure); AQICN documented as optional/unwired due to stale readings; removed
   the unused `AQICN_TOKEN` from the hourly workflow.
@@ -152,9 +173,9 @@ Re-ran training after the methodology fixes. The headline number changed, as it 
 - Workflow least-privilege permissions, concurrency and timeouts (added with the CI work).
 - README/PLAN brought in line with what the code actually does.
 
-### 2026-12-19 — Day 4 (collect → learn loop + runnable CI training)
+### 2026-12-19 - Day 4 (collect -> learn loop + runnable CI training)
 - **Training now sources data from the feature store.** It reads the raw-observations
-  group (Hopsworks → local buffer → regenerate-from-backfill as the last resort) and
+  group (Hopsworks -> local buffer -> regenerate-from-backfill as the last resort) and
   rebuilds features and targets each run, so hourly-ingested data actually reaches the
   models instead of training forever on the static backfill.
 - **Freshness gate.** The newest timestamp is checked; data older than the archive lag
@@ -165,7 +186,7 @@ Re-ran training after the methodology fixes. The headline number changed, as it 
 - **CI training is runnable.** The daily workflow reads from Hopsworks (not a gitignored
   local file); champions are saved locally, mirrored to the Hopsworks model registry
   (best-effort) and uploaded as a build artifact. Registry JSON is never committed to `main`.
-  (Restoring the champions at the start of each run was added later — see the round-2 entry.)
+  (Restoring the champions at the start of each run was added later - see the round-2 entry.)
 - **Durable-failure signal.** The hourly job now exits non-zero when Hopsworks is
   configured but unreachable (the runner's local buffer is ephemeral), and uploads the
   buffer as a safety artifact.
@@ -174,7 +195,7 @@ Re-ran training after the methodology fixes. The headline number changed, as it 
 - Workflow hygiene: least-privilege `permissions`, `concurrency`, `timeout-minutes`, and a
   slim `requirements-training.txt` for the daily job. Full suite green (38 tests).
 
-### 2026-12-19 — Day 4 (live ingestion hardening)
+### 2026-12-19 - Day 4 (live ingestion hardening)
 - The hourly job now fetches a warm-up tail before the published window and publishes
   only rows whose lag/rolling features are fully formed. Previously the oldest ~24 rows
   of each 48-row window had empty `lag24`/`roll24` and overwrote complete rows already in
@@ -182,9 +203,9 @@ Re-ran training after the methodology fixes. The headline number changed, as it 
 - Raw observations still cover the whole window; only the live-features group is trimmed
   to warmed-up rows. Test pins the invariant (no NaN lag24/roll24 past the warm-up).
 
-### 2026-12-19 — Day 4 (foundation hardening: provenance & reliability)
-Following a full audit of the offline core, hardening the data layer before the agents
-build on it, so no stale or silently-swapped value can propagate.
+### 2026-12-19 - Day 4 (foundation hardening: provenance & reliability)
+Hardened the data layer before the agents build on it, so no stale or silently-swapped
+value can propagate.
 - **Real per-metric provenance.** Every value now records its own origin in
   `<metric>_source` (the API it came from, a named backup, or `imputed`/`invalid`/
   `missing`). Dropped the hard-coded single `source = "primary"`; raw rows carry per-metric
@@ -203,20 +224,20 @@ build on it, so no stale or silently-swapped value can propagate.
 - Tests rewritten for the new behaviour: provenance recording, backup use, source-failure
   isolation, future-hour dropping, and the imputation labels. Full suite green (32 tests).
 
-### 2026-12-19 — Day 0 (setup)
+### 2026-12-19 - Day 0 (setup)
 - Repository scaffolded: full package layout, workflows, tests, dashboard entry.
-- Configured two cities (Islamabad, Lahore) and the metric → source mapping with
+- Configured two cities (Islamabad, Lahore) and the metric -> source mapping with
   provenance and anomaly handling.
 - Added the action plan and this progress log.
 
-### 2026-12-19 — Day 1 (data layer)
+### 2026-12-19 - Day 1 (data layer)
 - Open-Meteo clients for the archive, historical forecast and air-quality endpoints.
 - `fetch_city_history` assembles one hourly record per timestamp with metric columns.
 - Verified a live pull for both cities: all eight metrics returned, no nulls, `us_aqi`
   present, UV index and precipitation probability from the forecast source.
-- Offline tests cover the metric → field → source wiring.
+- Offline tests cover the metric -> field -> source wiring.
 
-### 2026-12-19 — Day 2 (backfill)
+### 2026-12-19 - Day 2 (backfill)
 - Backfill pipeline writes ~3 years of hourly history per city to local Parquet
   (synced to the feature store later, once the free project is ready).
 - Pulled both cities: 26,328 rows each (2023-12-14 to 2026-12-14). Values realistic
@@ -226,32 +247,32 @@ build on it, so no stale or silently-swapped value can propagate.
   in the report.
 - Next: EDA on each metric, then feature engineering.
 
-### 2026-12-19 — Day 2 (EDA)
+### 2026-12-19 - Day 2 (EDA)
 - Reusable analysis module (`analysis/eda.py`): summary stats, missing report, hourly
-  and monthly profiles, correlations — shared by the notebook and the dashboard.
+  and monthly profiles, correlations - shared by the notebook and the dashboard.
 - EDA notebook (`notebooks/01_eda.ipynb`).
 - Findings: Lahore is more polluted (mean AQI 154 vs 113; winter peaks ~540). Clear AQI
-  seasonality (high Nov–Jan, low Mar–Apr). Temperature correlates with UV (0.55) and
-  inversely with humidity (−0.34). AQI shows weak correlation with every weather metric,
+  seasonality (high Nov-Jan, low Mar-Apr). Temperature correlates with UV (0.55) and
+  inversely with humidity (-0.34). AQI shows weak correlation with every weather metric,
   so it is likely the hardest of the six to forecast.
 - Next: feature engineering (lags, rolling, sin/cos, targets) with no leakage.
 
-### 2026-12-19 — Day 3 (feature engineering)
+### 2026-12-19 - Day 3 (feature engineering)
 - `fusion.align_hourly`: reindex to a gap-free hourly UTC timeline.
 - `imputation.impute`: forward-fill short gaps (past-only), flag long gaps and
   out-of-range values with `anomaly_flag`.
 - `engineering`: calendar, sin/cos (hour, month, wind direction), lags (1/3/24h),
   rolling mean/std (6/24h), rate of change; 24h-ahead targets.
-- `build.build_training_set`: raw → processed features per city.
+- `build.build_training_set`: raw -> processed features per city.
 - Ran on backfill: 84 features + 8 targets per city. Leakage check passes (newest 24
   rows have no target). 7 feature tests pass (lag, rolling, target shift, sin/cos range,
   alignment, range-flagging).
 - Next: feature store (Hopsworks groups + local cache) and models.
 
-### 2026-12-19 — Day 3 (models + evaluation)
+### 2026-12-19 - Day 3 (models + evaluation)
 - `dataset`: time-based split (oldest train / newest test, never shuffled), feature
   selection, (X, y) builder.
-- `baseline`: naive 24h persistence — the bar every model must beat.
+- `baseline`: naive 24h persistence - the bar every model must beat.
 - `classical`: Ridge and Random Forest as pipelines (median imputer + scaler fitted on
   train only, so no leakage).
 - `evaluate`: RMSE, MAE, R2.
@@ -262,31 +283,31 @@ build on it, so no stale or silently-swapped value can propagate.
   but still improve on persistence. 5 model tests pass.
 - Next: feature store (Hopsworks) and model registry (champion/challenger), then explainability.
 
-### 2026-12-19 — Day 3 (explainability)
+### 2026-12-19 - Day 3 (explainability)
 - `models/explain`: SHAP feature importance per model (tree explainer for the forest,
   linear explainer for ridge), ranked by mean absolute SHAP on recent data.
 - Wrote `reports/feature_importance.csv` and a top-features-per-target `.md` summary.
 - Findings read sensibly: temperature is driven by its own recent value and 24h lag plus
-  UV; AQI by its own lag and seasonality (`month_cos`); UV by its own lags — which
+  UV; AQI by its own lag and seasonality (`month_cos`); UV by its own lags - which
   confirms the engineered features carry the signal. 2 explainability tests pass.
 - Accounts ready and verified: Groq (LLM) and Hopsworks (project `agentweather_abdullah`).
 - Next: feature store + model registry (Hopsworks), then the agent layer.
 
-### 2026-12-19 — Day 3 (feature store + registry)
+### 2026-12-19 - Day 3 (feature store + registry)
 - Reliability policy baked in: one primary + one verified fallback per component; on total
-  failure, leave empty and flag — never fill wrong data (see PLAN "Reliability").
-- `store/local_store`: local Parquet store, always written — the buffer and fallback.
+  failure, leave empty and flag - never fill wrong data (see PLAN "Reliability").
+- `store/local_store`: local Parquet store, always written - the buffer and fallback.
 - `store/hopsworks_client`: fail-safe login (returns None instead of raising).
 - `store/feature_store`: writes local always and inserts into Hopsworks when reachable;
   reads prefer Hopsworks, fall back to local.
 - `store_pipeline`: published `raw_observations` and `training_features` for both cities.
   Verified live: feature groups created on Hopsworks (project 62613) and buffered locally.
-- `models/registry`: champion/challenger with a baseline gate — a challenger is promoted
+- `models/registry`: champion/challenger with a baseline gate - a challenger is promoted
   only if it beats both the champion and the naive baseline; wired into training.
 - 5 store tests pass (upsert, missing read, promotion gate, champion keep, local fallback).
 - Next: the agent layer (LangGraph forecast/alert/report/drift + Groq LLM wrapper).
 
-### 2026-12-19 — Day 3 (hourly ingestion)
+### 2026-12-19 - Day 3 (hourly ingestion)
 - `fetch_city_recent`: pulls the latest hours from the forecast/air-quality sources
   (the archive lags ~5 days), documented as the recent-data source, not a silent swap.
 - `feature_pipeline`: fetch recent -> engineer live features -> upsert the raw and live
@@ -297,5 +318,5 @@ build on it, so no stale or silently-swapped value can propagate.
 - 24 tests pass across fetch, features, models, explainability and store.
 - Secrets added to the repo and the hourly workflow verified on GitHub Actions: the run
   succeeded and ingested 48 recent hours per city to Hopsworks + local. **Live collection
-  is now self-running on the hourly schedule** — real history will accumulate on its own.
+  is now self-running on the hourly schedule** - real history will accumulate on its own.
 - Next: the agent layer, then the dashboard and final report.

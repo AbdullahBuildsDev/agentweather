@@ -5,7 +5,7 @@ warm-up tail, engineers features over the whole window, and publishes only the
 fully-formed rows. The warm-up matters: lag and rolling features need history, so the
 oldest rows of a short window would have empty `lag24`/`roll24`. Publishing those would
 overwrite complete rows already stored (upsert keeps the last write), silently degrading
-history — so they are dropped. Writes go to the local buffer always and to Hopsworks when
+history - so they are dropped. Writes go to the local buffer always and to Hopsworks when
 reachable.
 """
 

@@ -3,19 +3,21 @@
 For each metric the champion model is used when one is registered and its artifact is
 present; otherwise the forecast falls back to the naive persistence baseline (the value
 now, carried 24 hours forward) and is flagged as such. When neither is possible the value
-is left empty and flagged — a number is never invented. Low-skill targets are marked from
+is left empty and flagged - a number is never invented. Low-skill targets are marked from
 the last metrics report so weak forecasts can be surfaced rather than shown as confident.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 
 import joblib
 import pandas as pd
 
 from agentweather.config import settings
+from agentweather.features.imputation import VALID_RANGES
 from agentweather.models import baseline, dataset, registry
 
 log = logging.getLogger(__name__)
@@ -48,7 +50,18 @@ def _champion_value(frame: pd.DataFrame, row: pd.DataFrame, city_key: str, metri
     features = getattr(model, "feature_names_in_", None)
     cols = list(features) if features is not None else dataset.feature_columns(frame)
     x = row.reindex(columns=cols)
-    return float(model.predict(x)[0])
+    # Fail loud, not wrong: a missing feature column would be reindexed to NaN and then
+    # silently filled by the pipeline's imputer, inventing an input. Decline the champion
+    # instead so the caller falls back to the baseline on the real current value.
+    if x.isna().to_numpy().any():
+        return None
+    pred = float(model.predict(x)[0])
+    if not math.isfinite(pred):
+        return None
+    low, high = VALID_RANGES.get(metric, (None, None))
+    if low is not None:
+        pred = min(max(pred, low), high)
+    return pred
 
 
 def forecast_city(frame: pd.DataFrame, city_key: str,

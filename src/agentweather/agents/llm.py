@@ -1,6 +1,6 @@
 """Groq LLM wrapper with a primary model, a lighter fallback and a hard timeout.
 
-``complete`` returns the model's text, or ``None`` when the LLM cannot be used — no key,
+``complete`` returns the model's text, or ``None`` when the LLM cannot be used - no key,
 the client is not installed, or both models failed. Callers must treat ``None`` as "LLM
 unavailable" and fall back to a deterministic path; they must never invent content when it
 is returned.

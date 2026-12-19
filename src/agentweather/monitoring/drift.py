@@ -24,8 +24,11 @@ def psi(reference: pd.Series, current: pd.Series, bins: int = 10) -> float:
         return float("nan")
 
     edges = np.unique(np.quantile(ref, np.linspace(0, 1, bins + 1)))
-    if len(edges) < 2:
-        return 0.0
+    # Fewer than three edges leaves a single bin, so PSI would be 0 no matter how the
+    # current data is distributed. For a (near-)constant or heavily zero-inflated reference
+    # drift is not measurable here; report that honestly instead of a false "no drift".
+    if len(edges) < 3:
+        return float("nan")
     edges[0], edges[-1] = -np.inf, np.inf
 
     ref_prop = np.histogram(ref, bins=edges)[0] / len(ref)

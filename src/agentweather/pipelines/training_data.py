@@ -1,7 +1,7 @@
 """Source the training data from the feature store, with a regenerate fallback.
 
 Training rebuilds its features from the raw-observations group, which grows every hour as
-live data is ingested — so new data reaches the models instead of training forever on the
+live data is ingested - so new data reaches the models instead of training forever on the
 static backfill. The group is read from Hopsworks when reachable, else the local buffer;
 if neither has usable history (a cold start, or a quota reset that cleared both) it
 regenerates from the backfill as the last resort. The newest timestamp is checked so

@@ -39,7 +39,8 @@ def _facts(city_name: str, forecast: dict, alerts: list[dict]) -> str:
             lines.append(f"- {metric}: unavailable")
             continue
         weak = " (low-skill, treat as rough)" if reading.get("low_skill") else ""
-        lines.append(f"- {metric}: {round(value, 1)}{_UNITS.get(metric, '')}{weak}")
+        via = " (carried forward, no model)" if reading.get("model") == "baseline" else ""
+        lines.append(f"- {metric}: {round(value, 1)}{_UNITS.get(metric, '')}{via}{weak}")
     if alerts:
         lines.append("Alerts:")
         for a in alerts:
@@ -58,28 +59,47 @@ def _template(city_name: str, forecast: dict, alerts: list[dict]) -> str:
         return f"{round(value, 1)}{_UNITS.get(metric, '')}"
 
     parts = [
-        (f"{city_name} — 24-hour outlook. Temperature around {show('temperature')} "
+        (f"{city_name}, in about 24 hours: temperature around {show('temperature')} "
          f"with {show('humidity')} humidity and air quality near {show('aqi')}."),
         (f"Precipitation chance {show('precipitation_probability')} "
-         f"(up to {show('precipitation')}); winds {show('wind_speed')}; "
+         f"(around {show('precipitation')}); winds {show('wind_speed')}; "
          f"UV index {show('uv_index')}."),
     ]
     if alerts:
         parts.append("Alerts: " + "; ".join(a["message"] for a in alerts))
     else:
         parts.append("No weather alerts in effect.")
+
+    baseline_served = [m for m, r in metrics.items()
+                       if r.get("value") is not None and r.get("model") == "baseline"]
+    weak = [m for m, r in metrics.items()
+            if r.get("value") is not None and r.get("low_skill")]
+    notes = []
+    if baseline_served:
+        notes.append("carried forward from the latest reading (no model): "
+                     + ", ".join(baseline_served))
+    if weak:
+        notes.append("low-confidence: " + ", ".join(weak))
+    if notes:
+        parts.append("Note: " + "; ".join(notes) + ".")
     return " ".join(parts)
 
 
 def report_node(state: ForecastLedger) -> dict:
     reports: dict[str, str] = {}
+    errors = list(state.get("errors", []))
     all_alerts = state.get("alerts", [])
     for city_key, forecast in state.get("forecasts", {}).items():
         city_name = settings.CITIES[city_key].name if city_key in settings.CITIES else city_key
         alerts = [a for a in all_alerts if a.get("city") == city_key]
-        facts = _facts(city_name, forecast, alerts)
-        text = llm.complete(facts, system=_SYSTEM)
-        if text is None:
+        try:
+            facts = _facts(city_name, forecast, alerts)
+            text = llm.complete(facts, system=_SYSTEM)
+            if text is None:
+                errors.append(f"report: LLM unavailable for {city_key}; used template")
+                text = _template(city_name, forecast, alerts)
+        except Exception as exc:  # noqa: BLE001 - a report must never abort the graph
+            errors.append(f"report: {city_key} failed ({exc})")
             text = _template(city_name, forecast, alerts)
         reports[city_key] = text
-    return {"reports": reports}
+    return {"reports": reports, "errors": errors}

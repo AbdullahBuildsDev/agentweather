@@ -1,11 +1,13 @@
 """Wire the four agents into one LangGraph over a shared Forecast Ledger.
 
-The flow is linear — forecast, then alert, then report, then drift — so each step sees the
+The flow is linear - forecast, then alert, then report, then drift - so each step sees the
 previous steps' results in one shared state and there are no concurrent writes to reconcile.
 ``run`` builds the graph, invokes it on a fresh ledger and returns the final state.
 """
 
 from __future__ import annotations
+
+import sys
 
 from langgraph.graph import END, START, StateGraph
 
@@ -42,7 +44,13 @@ def main() -> None:
     for city_key, report in ledger.get("reports", {}).items():
         print(f"\n== {city_key} ==\n{report}")
     alerts = ledger.get("alerts", [])
-    print(f"\n{len(alerts)} alert(s); {len(ledger.get('errors', []))} error(s).")
+    errors = ledger.get("errors", [])
+    print(f"\n{len(alerts)} alert(s); {len(errors)} error(s).")
+    for err in errors:
+        print(f"  ! {err}")
+    # Fail loud: a run that produced no forecast at all is a failure, not a quiet success.
+    if not ledger.get("forecasts"):
+        sys.exit(1)
 
 
 if __name__ == "__main__":

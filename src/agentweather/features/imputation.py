@@ -3,7 +3,7 @@
 Short gaps (up to ``max_ffill_hours``) are forward-filled from known past values and
 the filled cells are labelled ``imputed`` in ``<metric>_source``, so imputed values are
 never mistaken for observations. Values outside a physical range fail validation: they
-are left empty and labelled ``invalid`` — a visible gap is safer than a stale fill.
+are left empty and labelled ``invalid`` - a visible gap is safer than a stale fill.
 Anything still empty is labelled ``missing``. ``anomaly_flag`` is True when any value on
 the row is imputed, invalid or missing. Nothing reads a future value, so this adds no
 leakage.

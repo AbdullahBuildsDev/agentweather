@@ -8,19 +8,35 @@ metric with no value is skipped.
 
 from __future__ import annotations
 
+import math
+
 from agentweather.agents.state import ForecastLedger
 from agentweather.config import settings
 
 
 def alert_node(state: ForecastLedger) -> dict:
+    try:
+        return {"alerts": _alerts(state)}
+    except Exception as exc:  # noqa: BLE001 - never let alerting abort the graph
+        errors = list(state.get("errors", []))
+        errors.append(f"alert: {exc}")
+        return {"alerts": [], "errors": errors}
+
+
+def _alerts(state: ForecastLedger) -> list[dict]:
     strongest: dict[tuple[str, str], dict] = {}
     for city_key, forecast in state.get("forecasts", {}).items():
         metrics = forecast.get("metrics", {})
         for rule in settings.ALERT_RULES:
             reading = metrics.get(rule.metric)
-            if not reading or reading.get("value") is None:
+            if not reading:
                 continue
-            if reading["value"] < rule.at_or_above:
+            value = reading.get("value")
+            # A missing or non-finite value must never fire a rule: ``nan < x`` is False,
+            # so without this guard a NaN would skip the "below threshold" check and alert.
+            if value is None or not math.isfinite(value):
+                continue
+            if value < rule.at_or_above:
                 continue
             key = (city_key, rule.metric)
             if key in strongest and strongest[key]["at_or_above"] >= rule.at_or_above:
@@ -36,6 +52,5 @@ def alert_node(state: ForecastLedger) -> dict:
                 "at_or_above": rule.at_or_above,
             }
 
-    alerts = [{k: v for k, v in a.items() if k != "at_or_above"}
-              for a in strongest.values()]
-    return {"alerts": alerts}
+    return [{k: v for k, v in a.items() if k != "at_or_above"}
+            for a in strongest.values()]

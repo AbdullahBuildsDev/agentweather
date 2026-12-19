@@ -1,7 +1,7 @@
 """Compose the feature steps into model-ready tables.
 
 ``build_features`` applies alignment, imputation, engineering and (optionally) targets
-in order — the same transformation for backfill and the hourly job. ``build_training_set``
+in order - the same transformation for backfill and the hourly job. ``build_training_set``
 runs it per city over the backfilled Parquet and writes a processed file for each.
 """
 

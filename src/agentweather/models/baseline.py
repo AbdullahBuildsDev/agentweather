@@ -3,7 +3,7 @@
 Two baselines: persistence (the value now, carried 24 hours forward) and an hour-of-day
 climatology (the training mean for that hour). The 24h horizon lands on the same hour of
 day, so the hour-of-day mean is the natural seasonal reference. A model that only edges
-out persistence but not climatology, or that scores near-zero R2, has little real skill —
+out persistence but not climatology, or that scores near-zero R2, has little real skill -
 reported honestly rather than counted as a win.
 """
 

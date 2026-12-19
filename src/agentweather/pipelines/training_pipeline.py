@@ -75,7 +75,7 @@ def evaluate_city_metric(frame: pd.DataFrame, metric: str,
 
     # 3) Promote only if the challenger beats both references (persistence and climatology)
     #    and the current champion. The champion is compared by its registered config retrained
-    #    on the same dev split and scored on the same test rows — so both are out-of-sample and
+    #    on the same dev split and scored on the same test rows - so both are out-of-sample and
     #    the comparison is fair (never the shipped all-data model scored in-sample on itself).
     gate_reference = min(base_rmse, clim_rmse)
     champ_rmse = report_scores[champion_name]["rmse"] if champion_name in report_scores else None
@@ -152,7 +152,7 @@ def _write_metrics_markdown(report: pd.DataFrame, path: Path) -> None:
         "",
         f"- Beats naive persistence on error: **{beats_p}/{n}**.",
         f"- Beats the hour-of-day climatology on error: **{beats_c}/{n}**.",
-        (f"- Low-skill targets (R2 < {settings.LOW_SKILL_R2}): **{low}/{n}** — "
+        (f"- Low-skill targets (R2 < {settings.LOW_SKILL_R2}): **{low}/{n}** - "
         "forecasts here are weak and flagged in the dashboard and report."),
     ]
     path.write_text("\n".join(lines) + "\n")
@@ -221,7 +221,7 @@ def main() -> None:
     print(f"\nBest model beats persistence on {int(best['beats_baseline'].sum())}/{n}, "
           f"climatology on {int(best['beats_climatology'].sum())}/{n}; "
           f"{int(best['low_skill'].sum())}/{n} low-skill")
-    stale = " — STALE, check hourly ingestion" if freshness["stale"] else ""
+    stale = " - STALE, check hourly ingestion" if freshness["stale"] else ""
     print(f"Training data freshness: newest {freshness['newest']} "
           f"({freshness['age_days']} days old){stale}")
 

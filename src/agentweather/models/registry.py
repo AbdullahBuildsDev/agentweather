@@ -23,7 +23,7 @@ def should_promote(challenger_rmse: float, baseline_rmse: float,
     The challenger must always beat the baseline gate. Beyond that:
 
     - No champion yet: ship it.
-    - ``same_family`` — the winning family is the champion's own, just retrained on the
+    - ``same_family`` - the winning family is the champion's own, just retrained on the
       newer data. Ship it (a refresh), so the shipped model is not frozen at its first
       promotion while the same family keeps winning.
     - A different family: ship only when it strictly beats the current champion, scored on

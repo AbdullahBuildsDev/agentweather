@@ -2,17 +2,17 @@
 
 Agentic multi-metric weather & air-quality forecasting system.
 
-Forecasts six metrics for the next **24 hours** for **Islamabad and Lahore** — **AQI,
-temperature, precipitation, humidity, UV index, and wind** — on an automated, serverless
+Forecasts six metrics for the next **24 hours** for **Islamabad and Lahore** - **AQI,
+temperature, precipitation, humidity, UV index, and wind** - on an automated, serverless
 stack. Each city is processed independently (city-keyed data, per-city models).
 A LangGraph agent layer produces the forecast, writes alerts and a news-style
 weather report, and monitors data and model drift.
 
-> 10Pearls SHINE Internship · Cohort 10 · Data Science Track
+> 10Pearls SHINE Internship - Cohort 10 - Data Science Track
 
 ## Architecture
 
-`Collect → Prepare → Store → Learn → Act`, with **Monitor** looping back to
+`Collect -> Prepare -> Store -> Learn -> Act`, with **Monitor** looping back to
 re-training.
 
 | Stage | Where in the repo |
@@ -32,7 +32,7 @@ for daily progress. The project brief and a plain-language explainer are in [`do
 ## Tech stack
 
 - **Data:** Open-Meteo (live + historical weather, air quality). AQI comes from
-  Open-Meteo's air-quality model; it has no silent backup — if unavailable, AQI is left
+  Open-Meteo's air-quality model; it has no silent backup - if unavailable, AQI is left
   empty and flagged. (AQICN was evaluated as a secondary AQI source but is not wired in:
   its readings can be stale, which conflicts with the no-wrong-data policy.)
 - **Feature store & model registry:** Hopsworks (local Parquet buffer as the fallback)

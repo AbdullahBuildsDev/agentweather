@@ -30,12 +30,12 @@ swapped silently; the origin of every value is stored on the row.
 |--------|---------|--------|-------|
 | Temperature | Historical Weather (ERA5) | Historical Forecast | `temperature_2m` |
 | Precipitation (mm) | Historical Weather (ERA5) | Historical Forecast | `precipitation` |
-| Precipitation probability | Historical Forecast | — | `precipitation_probability` |
+| Precipitation probability | Historical Forecast | - | `precipitation_probability` |
 | Humidity | Historical Weather (ERA5) | Historical Forecast | `relative_humidity_2m` |
-| UV index | Historical Forecast | — | `uv_index` |
+| UV index | Historical Forecast | - | `uv_index` |
 | Wind speed | Historical Weather (ERA5) | Historical Forecast | `wind_speed_10m` |
 | Wind direction | Historical Weather (ERA5) | Historical Forecast | `wind_direction_10m` |
-| AQI | Historical Air Quality | — | `us_aqi` |
+| AQI | Historical Air Quality | - | `us_aqi` |
 
 UV index and precipitation probability come from the Historical Forecast API
 because they can be empty in the ERA5 archive.
@@ -48,7 +48,7 @@ the no-wrong-data policy; a freshness-checked AQICN fallback is possible future 
 ## Data handling rules
 
 - **No silent source switching.** A backup is used only when the primary has no value,
-  and that metric's `<metric>_source` records which source was actually used — so a switch
+  and that metric's `<metric>_source` records which source was actually used - so a switch
   is visible per value, not hidden. The same rule applies every time.
 - **Provenance and quality.** Every value carries its own origin in `<metric>_source`
   (the API it came from, a named backup, or a quality label: `imputed`, `invalid`,
@@ -65,13 +65,13 @@ the no-wrong-data policy; a freshness-checked AQICN fallback is possible future 
 ## Reliability: one verified fallback, never wrong data
 
 Every component has one primary and one proven fallback. If both fail, the value is
-left empty and flagged — it is never invented, guessed, or filled with wrong data.
+left empty and flagged - it is never invented, guessed, or filled with wrong data.
 "Fail loud, not wrong": a visible gap is safer than a wrong value passing as correct.
 
 | Component | Primary | Verified fallback | Both fail |
 |-----------|---------|-------------------|-----------|
 | Data source | pinned source per metric | one fixed backup per metric | NaN, `<metric>_source` = `missing`, row flagged |
-| Imputation | past-only short-gap fill | — | gap stays empty + flagged |
+| Imputation | past-only short-gap fill | - | gap stays empty + flagged |
 | Feature store | Hopsworks | local Parquet cache | stop + freshness flag |
 | Models | champion (validation-proven) | naive 24h baseline | baseline + flag, no garbage prediction |
 | LLM (agents) | `gpt-oss-120b` | `gpt-oss-20b` | "unavailable"; numbers never invented |
@@ -89,16 +89,16 @@ to re-training.
 - **Collect** (`data/`): hourly fetch from the pinned sources, raw response stored.
 - **Prepare** (`features/`): fuse, align to UTC hourly, impute, engineer features
   (calendar, lags 1h/3h/24h, rolling mean/std, rate of change).
-- **Store** (`store/`): Hopsworks feature groups — raw, training, live, forecasts.
+- **Store** (`store/`): Hopsworks feature groups - raw, training, live, forecasts.
 - **Learn** (`models/`, `pipelines/training_pipeline.py`): build targets by shifting
   24h; train statistical (SARIMAX/Prophet), classical ML (Ridge/Random Forest) and
   deep learning (LSTM); evaluate on a time-based split with RMSE, MAE, R² per metric
   per city; keep the best in the registry only if it beats validation.
 - **Act** (`agents/`): four LangGraph nodes over one shared state.
-  - Forecast — hourly, all six metrics.
-  - Alert — fixed hazard rules for public, sensitive groups, outdoor workers.
-  - Weather report — news-style summary from forecasts and alerts.
-  - Drift — data drift (PSI/KS) and model drift (rolling error vs validation).
+  - Forecast - hourly, all six metrics.
+  - Alert - fixed hazard rules for public, sensitive groups, outdoor workers.
+  - Weather report - news-style summary from forecasts and alerts.
+  - Drift - data drift (PSI/KS) and model drift (rolling error vs validation).
 
 Every model must beat the naive baseline (value from 24 hours ago).
 
@@ -121,7 +121,7 @@ agent calls.
 
 ## Timeline
 
-Window: ~19 Dec 2026 to ~8 Jan 2027 (20 days). Build to 100% in 7–8 days, then the
+Window: ~19 Dec 2026 to ~8 Jan 2027 (20 days). Build to 100% in 7-8 days, then the
 system runs live (daily collection and forecasting) while we watch for and resolve
 ambiguities. Live collection is enabled early so real hourly history accumulates
 during the build.
@@ -136,7 +136,7 @@ during the build.
 | 6 | Agents: forecast, alert, drift; logging |
 | 7 | Report agent; LangGraph graph; automation wiring |
 | 8 | Dashboard + deploy; report polish |
-| 9–20 | Live running, monitoring, fixes, improvements |
+| 9-20 | Live running, monitoring, fixes, improvements |
 
 ## Conventions
 

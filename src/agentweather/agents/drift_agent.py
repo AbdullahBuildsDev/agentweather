@@ -1,7 +1,7 @@
 """Drift agent: compare recent observations against older history per city and metric.
 
 Uses the PSI check in ``monitoring.drift``: the last week of raw observations is the current
-window and everything before it is the reference. Results are honest — a metric with too
+window and everything before it is the reference. Results are honest - a metric with too
 little data is reported as ``insufficient_data`` rather than a false "no drift".
 """
 

@@ -1,7 +1,9 @@
 """Agent inference, alert rules, report fallback, drift and graph wiring (offline)."""
 
+import joblib
 import numpy as np
 import pandas as pd
+from sklearn.linear_model import LinearRegression
 
 from agentweather.agents import (
     alert_agent,
@@ -71,6 +73,34 @@ def test_alert_skips_metrics_with_no_value():
     assert alert_agent.alert_node(state)["alerts"] == []
 
 
+def test_alert_ignores_a_nan_value_instead_of_firing():
+    # nan < threshold is False, so without the finite guard a NaN would fire a false alert.
+    state = {"forecasts": {"islamabad": {"metrics": {"aqi": {"value": float("nan")}}}}}
+    assert alert_agent.alert_node(state)["alerts"] == []
+
+
+def test_champion_declines_when_a_required_feature_is_missing(monkeypatch, tmp_path):
+    model = LinearRegression().fit(pd.DataFrame({"a": [0.0, 1.0], "b": [0.0, 1.0]}), [0.0, 2.0])
+    joblib.dump(model, tmp_path / "islamabad__aqi__ridge.joblib")
+    monkeypatch.setattr(inference.registry, "champion_entry", lambda c, m: {"model": "ridge"})
+    out = inference.forecast_city(_live(), "islamabad",     # _live() has no columns a/b
+                                  models_dir=tmp_path, reports_dir=tmp_path)
+    # the imputer must not invent the missing features: fall back to the real current value
+    assert out["metrics"]["aqi"]["model"] == "baseline"
+    assert out["metrics"]["aqi"]["value"] == 160.0
+
+
+def test_champion_output_is_clipped_to_the_physical_range(monkeypatch, tmp_path):
+    model = LinearRegression().fit(pd.DataFrame({"f": [0.0, 1.0]}), [-50.0, -50.0])
+    joblib.dump(model, tmp_path / "islamabad__humidity__ridge.joblib")
+    monkeypatch.setattr(inference.registry, "champion_entry", lambda c, m: {"model": "ridge"})
+    frame = _live()
+    frame["f"] = 1.0
+    out = inference.forecast_city(frame, "islamabad", models_dir=tmp_path, reports_dir=tmp_path)
+    assert out["metrics"]["humidity"]["model"] == "ridge"
+    assert out["metrics"]["humidity"]["value"] == 0.0   # -50 clipped up to the 0..100 floor
+
+
 # --- report -------------------------------------------------------------------
 
 def test_report_template_uses_real_numbers_without_an_llm(monkeypatch):
@@ -103,6 +133,14 @@ def test_drift_reports_insufficient_data_rather_than_false_calm():
     small = pd.DataFrame({"temperature": [1.0, 2.0, 3.0]})
     result = drift.data_drift(small, small, metrics=["temperature"])
     assert result["temperature"]["status"] == "insufficient_data"
+
+
+def test_psi_is_insufficient_for_a_zero_inflated_reference():
+    # >90% zeros (e.g. hourly precipitation): the quantile bins collapse to one, so PSI
+    # cannot detect a shift. Report that honestly instead of a false 0.0 "no drift".
+    ref = pd.Series([0.0] * 190 + list(np.linspace(1, 10, 10)))
+    cur = pd.Series(list(np.linspace(1, 10, 60)))   # all non-zero: a genuine shift
+    assert np.isnan(drift.psi(ref, cur))
 
 
 # --- graph end to end ---------------------------------------------------------

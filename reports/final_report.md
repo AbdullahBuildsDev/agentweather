@@ -1,4 +1,4 @@
-# AgentWeather — Final Report
+# AgentWeather - Final Report
 
 _Work in progress; filled in as the project develops._
 
@@ -12,12 +12,12 @@ Sources are never swapped silently; the origin of every value is stored on the r
 |--------|----------------|--------|-----------|
 | Temperature | Historical Weather (ERA5) | Historical Forecast | `temperature_2m` |
 | Precipitation (mm) | Historical Weather (ERA5) | Historical Forecast | `precipitation` |
-| Precipitation probability | Historical Forecast | — | `precipitation_probability` |
+| Precipitation probability | Historical Forecast | - | `precipitation_probability` |
 | Humidity | Historical Weather (ERA5) | Historical Forecast | `relative_humidity_2m` |
-| UV index | Historical Forecast | — | `uv_index` |
+| UV index | Historical Forecast | - | `uv_index` |
 | Wind speed | Historical Weather (ERA5) | Historical Forecast | `wind_speed_10m` |
 | Wind direction | Historical Weather (ERA5) | Historical Forecast | `wind_direction_10m` |
-| AQI | Historical Air Quality | — | `us_aqi` |
+| AQI | Historical Air Quality | - | `us_aqi` |
 
 UV index and precipitation probability are taken from the Historical Forecast API
 because they can be empty in the ERA5 archive. Cities: Islamabad and Lahore.
@@ -43,9 +43,9 @@ per-city scores vs the naive baseline (value from 24 hours ago)._
 
 ## 5. Agent performance
 
-- Alert quality — _TODO_
-- Drift detection — _TODO_
-- LLM call failures — _TODO_
+- Alert quality - _TODO_
+- Drift detection - _TODO_
+- LLM call failures - _TODO_
 
 ## 6. Operational notes
 

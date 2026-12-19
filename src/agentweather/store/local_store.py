@@ -28,7 +28,7 @@ class LocalStore:
         """Upsert ``frame`` into the named group; return the row count held.
 
         On a key clash the incoming value wins, but a missing (NaN) incoming value never
-        overwrites a value already stored — so a source outage cannot erase good data.
+        overwrites a value already stored - so a source outage cannot erase good data.
         """
         path = self._path(name)
         frame = frame.drop_duplicates(subset=keys, keep="last")
