@@ -19,7 +19,7 @@ A short daily log of what was done and how far the project has come. See
 | Explainability | Done (SHAP) |
 | Feature store + registry | Done (Hopsworks + local fallback) |
 | Agents | Not started |
-| Automation: hourly ingestion | Code done (needs GitHub secrets) |
+| Automation: hourly ingestion | Live (GitHub Actions, verified) |
 | Dashboard + deploy | Not started |
 | Report | Draft |
 
@@ -117,7 +117,7 @@ A short daily log of what was done and how far the project has come. See
   feature group inserts cleanly once created.
 - Slim `requirements-pipeline.txt` keeps the hourly GitHub Action fast; workflow updated.
 - 24 tests pass across fetch, features, models, explainability and store.
-- Remaining to make it self-run: add the repo's GitHub Actions secrets
-  (`HOPSWORKS_API_KEY`, `HOPSWORKS_PROJECT`, `GROQ_API_KEY`), then the hourly schedule
-  collects on its own.
+- Secrets added to the repo and the hourly workflow verified on GitHub Actions: the run
+  succeeded and ingested 48 recent hours per city to Hopsworks + local. **Live collection
+  is now self-running on the hourly schedule** — real history will accumulate on its own.
 - Next: the agent layer, then the dashboard and final report.
