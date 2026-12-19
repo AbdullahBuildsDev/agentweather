@@ -25,11 +25,17 @@ class LocalStore:
 
     def write(self, name: str, frame: pd.DataFrame,
               keys: list[str] = schema.ID_COLUMNS) -> int:
-        """Upsert ``frame`` into the named group; return the row count held."""
+        """Upsert ``frame`` into the named group; return the row count held.
+
+        On a key clash the incoming value wins, but a missing (NaN) incoming value never
+        overwrites a value already stored — so a source outage cannot erase good data.
+        """
         path = self._path(name)
-        if path.exists():
-            frame = pd.concat([pd.read_parquet(path), frame], ignore_index=True)
         frame = frame.drop_duplicates(subset=keys, keep="last")
+        if path.exists():
+            existing = pd.read_parquet(path).drop_duplicates(subset=keys, keep="last")
+            merged = frame.set_index(keys).combine_first(existing.set_index(keys))
+            frame = merged.reset_index()
         frame.to_parquet(path, index=False)
         return len(frame)
 

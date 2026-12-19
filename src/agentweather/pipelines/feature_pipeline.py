@@ -11,6 +11,7 @@ reachable.
 
 from __future__ import annotations
 
+import logging
 import sys
 
 from agentweather.config import settings
@@ -18,6 +19,8 @@ from agentweather.data.fetch import fetch_city_recent
 from agentweather.features import engineering
 from agentweather.features.build import build_features
 from agentweather.store.feature_store import FeatureStore
+
+log = logging.getLogger(__name__)
 
 RECENT_HOURS = 48
 # History needed before the first published row so its lag/rolling features are populated.
@@ -30,18 +33,25 @@ def run(hours: int = RECENT_HOURS) -> dict:
         "cloud_available": store.cloud_available,
         "cloud_expected": store.cloud_expected,
         "cities": {},
+        "failed_cities": [],
     }
 
     for city in settings.CITIES.values():
-        raw = fetch_city_recent(city, hours + WARMUP_HOURS)
-        store.write(settings.FG_RAW, raw, "Raw hourly observations")
+        try:
+            raw = fetch_city_recent(city, hours + WARMUP_HOURS)
+            if raw.empty:
+                raise ValueError("no recent data returned")
+            store.write(settings.FG_RAW, raw, "Raw hourly observations")
 
-        features = build_features(raw, with_targets=False)
-        live = features.iloc[WARMUP_HOURS:].tail(hours)
-        store.write(settings.FG_LIVE, live, "Live engineered features")
+            features = build_features(raw, with_targets=False)
+            live = features.iloc[WARMUP_HOURS:].tail(hours)
+            store.write(settings.FG_LIVE, live, "Live engineered features")
+            summary["cities"][city.key] = len(live)
+        except Exception as exc:  # noqa: BLE001 - isolate one city's failure from the rest
+            log.warning("ingestion failed for %s (%s); other cities continue", city.key, exc)
+            summary["failed_cities"].append(city.key)
 
-        summary["cities"][city.key] = len(live)
-
+    summary["cloud_write_failed"] = store.cloud_write_failed
     return summary
 
 
@@ -52,11 +62,18 @@ def main() -> None:
     for city, count in summary["cities"].items():
         print(f"  {city}: {count} live feature rows")
 
-    # On a scheduled runner the local buffer is ephemeral: if the cloud was expected but
-    # unreachable, the data was not durably stored. Fail loudly instead of a silent exit 0.
-    if summary["cloud_expected"] and not summary["cloud_available"]:
-        print("ERROR: Hopsworks was configured but unavailable; recent data was not "
-              "persisted to the cloud. Failing so the outage is visible.", file=sys.stderr)
+    problems = []
+    if summary["failed_cities"]:
+        problems.append(f"ingestion failed for: {', '.join(summary['failed_cities'])}")
+    # On a scheduled runner the local buffer is ephemeral: if the cloud was expected but the
+    # data did not reach it (login or insert failed), it was not durably stored.
+    if summary["cloud_expected"] and (not summary["cloud_available"]
+                                      or summary["cloud_write_failed"]):
+        problems.append("Hopsworks was configured but data was not persisted to the cloud")
+
+    if problems:
+        print("ERROR: " + "; ".join(problems) + ". Failing so the outage is visible.",
+              file=sys.stderr)
         sys.exit(1)
 
 

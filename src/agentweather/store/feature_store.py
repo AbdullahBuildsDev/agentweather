@@ -13,7 +13,7 @@ import os
 
 import pandas as pd
 
-from agentweather.config import schema
+from agentweather.config import schema, settings
 from agentweather.store import hopsworks_client
 from agentweather.store.local_store import LocalStore
 
@@ -25,6 +25,9 @@ class FeatureStore:
         self.local = LocalStore()
         project = hopsworks_client.connect() if use_cloud else None
         self.fs = project.get_feature_store() if project is not None else None
+        # Set when a cloud insert fails after a successful login (e.g. schema drift), so the
+        # caller can fail loudly instead of trusting that a reachable cloud was also written.
+        self.cloud_write_failed = False
 
     @property
     def cloud_available(self) -> bool:
@@ -46,20 +49,22 @@ class FeatureStore:
             try:
                 group = self.fs.get_or_create_feature_group(
                     name=name,
-                    version=1,
+                    version=settings.FEATURE_GROUP_VERSION,
                     primary_key=schema.ID_COLUMNS,
                     event_time="timestamp",
                     description=description,
                 )
                 group.insert(frame, write_options={"wait_for_job": False})
             except Exception as exc:  # noqa: BLE001 - keep local copy, don't break the run
+                self.cloud_write_failed = True
                 log.warning("Hopsworks insert for '%s' failed (%s); kept local only", name, exc)
         return rows
 
     def read(self, name: str) -> pd.DataFrame | None:
         if self.fs is not None:
             try:
-                return self.fs.get_feature_group(name, version=1).read()
+                return self.fs.get_feature_group(
+                    name, version=settings.FEATURE_GROUP_VERSION).read()
             except Exception as exc:  # noqa: BLE001 - fall back to the local buffer
                 log.warning("Hopsworks read for '%s' failed (%s); using local", name, exc)
         return self.local.read(name)

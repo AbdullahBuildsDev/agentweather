@@ -27,6 +27,30 @@ A short daily log of what was done and how far the project has come. See
 
 ## Log
 
+### 2026-12-19 — Day 4 (foundation hardening, round 2)
+A second audit found real gaps in the round-1 design; fixed:
+- **Champion gate actually works in CI.** `model_store.load()` now runs at the start of
+  training, restoring the champions (and index) so the gate compares against the real
+  current champions on a fresh runner — before, nothing restored them and every run
+  promoted anything beating persistence.
+- **Fair champion comparison.** The champion is compared by its registered config retrained
+  on the same dev split and scored on the same test rows as the challenger — never the
+  shipped all-data model scored in-sample on itself.
+- **Climatology is part of the promotion gate.** A model must beat both persistence and the
+  hour-of-day climatology to be promoted; weak models fall back to the baseline.
+- **Per-city data guard.** Training regenerates from backfill unless each city has ~a year
+  of history, instead of training on a few weeks of combined rows.
+- **Merge on upsert.** A missing (NaN) incoming value never overwrites a value already
+  stored, so a source outage cannot erase good data.
+- **Outage safety.** `align_hourly` guards the empty frame, and the hourly job isolates each
+  city, so one source failure no longer aborts the whole run.
+- **Cloud write is verified.** Feature groups are version 2 (the new per-metric schema), and
+  the hourly job fails loudly if a cloud insert fails — not only on a login failure.
+- **Circular R2** uses the circular mean of angles (the mean of 350 and 10 is 0, not 180).
+- Stable sort in the backfill bridge; `explain.py` reads from the store; CI lint (`ruff`) is
+  now blocking; removed the costly daily re-publish of the full training set.
+- Corrected earlier PROGRESS overstatements (champion restore; `anomaly_flag` origin).
+
 ### 2026-12-19 — Day 4 (honest evaluation + methodology)
 Re-ran training after the methodology fixes. The headline number changed, as it should.
 - **Validation split + refit.** The model family is now chosen on a separate validation
@@ -65,10 +89,10 @@ Re-ran training after the methodology fixes. The headline number changed, as it 
 - **Continuous backfill.** Backfill now bridges the archive's ~5-day lag with recent
   forecast-source hours (via the new backup routing, recorded as that source), so history
   is gap-free up to the present and the loop has no hole.
-- **CI training is runnable and durable.** The daily workflow reads from Hopsworks (not a
-  gitignored local file), champions are saved locally, mirrored to the Hopsworks model
-  registry (best-effort) and uploaded as a build artifact — so champion state survives the
-  ephemeral runner. Registry JSON is never committed to `main`.
+- **CI training is runnable.** The daily workflow reads from Hopsworks (not a gitignored
+  local file); champions are saved locally, mirrored to the Hopsworks model registry
+  (best-effort) and uploaded as a build artifact. Registry JSON is never committed to `main`.
+  (Restoring the champions at the start of each run was added later — see the round-2 entry.)
 - **Durable-failure signal.** The hourly job now exits non-zero when Hopsworks is
   configured but unreachable (the runner's local buffer is ephemeral), and uploads the
   buffer as a safety artifact.
@@ -90,8 +114,8 @@ Following a full audit of the offline core, hardening the data layer before the 
 build on it, so no stale or silently-swapped value can propagate.
 - **Real per-metric provenance.** Every value now records its own origin in
   `<metric>_source` (the API it came from, a named backup, or `imputed`/`invalid`/
-  `missing`). Dropped the hard-coded single `source = "primary"`; raw rows carry
-  provenance and `anomaly_flag` from the fetch layer onward.
+  `missing`). Dropped the hard-coded single `source = "primary"`; raw rows carry per-metric
+  provenance from the fetch layer, and `anomaly_flag` is derived during imputation.
 - **Backup routing + source isolation.** `fetch` reads each metric from its primary
   source and falls back to the fixed backup when the primary has no value, recording the
   switch. A source that fails is isolated (its metrics read `missing`) instead of

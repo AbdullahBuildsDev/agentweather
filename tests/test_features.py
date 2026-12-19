@@ -53,6 +53,11 @@ def test_align_fills_missing_hours():
     assert len(aligned) == 10
 
 
+def test_align_empty_frame_does_not_crash():
+    empty = pd.DataFrame(columns=["timestamp", "city", "temperature"])
+    assert fusion.align_hourly(empty).empty
+
+
 def test_rows_past_the_warmup_have_complete_lag_and_rolling_features():
     frame = engineering.add_features(_frame(72))
     warmup = max(max(engineering.LAGS), max(engineering.ROLLING_WINDOWS))

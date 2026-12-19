@@ -103,6 +103,9 @@ LOW_SKILL_R2 = 0.3
 CIRCULAR_METRICS = ["wind_direction"]
 
 # --- Feature groups -----------------------------------------------------------
+# Bump the version when the stored schema changes: v2 adds per-metric <metric>_source
+# provenance columns, so it must not be inserted into the v1 groups.
+FEATURE_GROUP_VERSION = 2
 FG_RAW = "raw_observations"
 FG_TRAINING = "training_features"
 FG_LIVE = "live_features"

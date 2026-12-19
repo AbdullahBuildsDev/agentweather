@@ -53,7 +53,10 @@ def explain_all(models_dir: Path = settings.MODELS_DIR,
                 reports_dir: Path = settings.REPORTS_DIR) -> pd.DataFrame:
     """Compute top features for every saved model and write the importance table."""
     reports_dir.mkdir(parents=True, exist_ok=True)
-    frames = {city.key: dataset.load_processed(city.key) for city in settings.CITIES.values()}
+    # Use the same source as training (the feature store, with a regenerate fallback) rather
+    # than a processed-Parquet file the new training flow no longer writes.
+    from agentweather.pipelines import training_data
+    frames, _ = training_data.load_city_training_frames()
 
     rows: list[dict] = []
     for path in sorted(models_dir.glob("*.joblib")):

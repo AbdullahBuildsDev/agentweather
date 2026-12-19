@@ -27,6 +27,15 @@ def test_local_store_upserts_without_duplicates():
         assert store.read("g")["temperature"].tolist() == [9, 9, 9]
 
 
+def test_local_store_merge_does_not_overwrite_a_value_with_null():
+    with tempfile.TemporaryDirectory() as tmp:
+        store = LocalStore(Path(tmp))
+        store.write("g", _frame([1.0, 2.0]))
+        store.write("g", _frame([float("nan"), 5.0]))  # first key arrives empty on re-write
+        held = store.read("g").sort_values("timestamp")["temperature"].tolist()
+        assert held == [1.0, 5.0]   # stored 1.0 kept; 2.0 updated to 5.0
+
+
 def test_local_store_read_missing_is_none():
     with tempfile.TemporaryDirectory() as tmp:
         assert LocalStore(Path(tmp)).read("absent") is None

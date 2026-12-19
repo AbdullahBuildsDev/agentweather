@@ -13,8 +13,12 @@ import pandas as pd
 def align_hourly(frame: pd.DataFrame) -> pd.DataFrame:
     """Return the frame on a gap-free hourly timestamp index (UTC)."""
     frame = frame.copy()
+    if frame.empty or "timestamp" not in frame.columns:
+        return frame
     frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=True).dt.floor("h")
-    frame = frame.drop_duplicates("timestamp").sort_values("timestamp")
+    frame = frame.dropna(subset=["timestamp"]).drop_duplicates("timestamp").sort_values("timestamp")
+    if frame.empty:
+        return frame
 
     city = frame["city"].iloc[0] if "city" in frame.columns and len(frame) else None
     full_range = pd.date_range(frame["timestamp"].min(), frame["timestamp"].max(),

@@ -47,12 +47,17 @@ the no-wrong-data policy; a freshness-checked AQICN fallback is possible future 
 
 ## Data handling rules
 
-- **No silent source switching.** A backup is used only when the primary is down,
-  and the row is flagged. The same rule applies every time.
-- **Provenance and quality.** Every row stores `source` and `anomaly_flag`.
-- **Imputation.** Short gap: forward-fill a few hours from already-known values.
-  Long outage or a value that fails validation: keep the row, set `anomaly_flag`,
-  leave the gap empty, and record the outage in the drift log.
+- **No silent source switching.** A backup is used only when the primary has no value,
+  and that metric's `<metric>_source` records which source was actually used — so a switch
+  is visible per value, not hidden. The same rule applies every time.
+- **Provenance and quality.** Every value carries its own origin in `<metric>_source`
+  (the API it came from, a named backup, or a quality label: `imputed`, `invalid`,
+  `missing`). This per-metric column is the authoritative provenance and quality record;
+  the row-level `anomaly_flag` is a convenience that is true when any value on the row is
+  imputed, invalid or missing.
+- **Imputation.** Short gap: forward-fill a few hours from already-known values, labelled
+  `imputed`. A value that fails validation, or a long outage: leave the gap empty, label it
+  `invalid`/`missing`, and record the outage in the drift log.
 - **No leakage.** Impute from past values only; fit scalers on the training split
   only; no rolling window that includes the target hour.
 - **Circular features** (wind direction, hour, month) are encoded as sin/cos.
@@ -65,7 +70,7 @@ left empty and flagged — it is never invented, guessed, or filled with wrong d
 
 | Component | Primary | Verified fallback | Both fail |
 |-----------|---------|-------------------|-----------|
-| Data source | pinned source per metric | one fixed backup per metric | NaN + `anomaly_flag`, `source` kept |
+| Data source | pinned source per metric | one fixed backup per metric | NaN, `<metric>_source` = `missing`, row flagged |
 | Imputation | past-only short-gap fill | — | gap stays empty + flagged |
 | Feature store | Hopsworks | local Parquet cache | stop + freshness flag |
 | Models | champion (validation-proven) | naive 24h baseline | baseline + flag, no garbage prediction |
