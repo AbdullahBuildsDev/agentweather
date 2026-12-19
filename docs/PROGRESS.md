@@ -23,10 +23,21 @@ A short daily log of what was done and how far the project has come. See
 | Automation: hourly ingestion | Live (GitHub Actions, verified); fails loud on cloud outage |
 | Automation: daily training | Runnable in CI (reads store, mirrors champions, artifact) |
 | Collect -> learn loop | Connected (raw group seeded from backfill, then grown by live rows) |
-| Dashboard + deploy | Not started |
+| Dashboard | Done (Streamlit: forecasts, alerts, report, skill, SHAP, drift, health) |
 | Report | Draft |
 
 ## Log
+
+### 2026-12-20 - Day 5 (dashboard)
+A Streamlit dashboard (`dashboard/app.py`, launched with `streamlit run`) that runs the
+agent graph on each refresh and shows it in one place: per-metric forecast tiles labelled
+with the model behind each value and a low-skill or stale badge; the written outlook and the
+active alerts; champion R² per target by city (one axis, the two categorical colours, a
+low-skill threshold line) with the honest metrics table; top SHAP features per city and
+metric; the drift table; and a health panel listing the run's issues. Chart and table
+builders live in `dashboard/charts.py`, kept free of Streamlit so they are unit-tested; the
+palette and status colours follow the data-viz slots. Reads the committed skill and SHAP
+reports and the live store - nothing is fabricated.
 
 ### 2026-12-20 - Day 5 (connect the learn loop for real)
 The raw-observations group held only a couple of hundred rows, so daily training fell past
