@@ -1,3 +1,85 @@
-"""Weather report agent: write one news-style report from forecasts and alerts (LLM)."""
+"""Weather report agent: a short news-style summary per city from forecasts and alerts.
 
-# TODO: implement
+The LLM is given the actual forecast numbers and asked only to phrase them; it is never
+asked to invent values. If the LLM is unavailable, a deterministic template builds the same
+report from the same numbers, so a report is always produced and always factual.
+"""
+
+from __future__ import annotations
+
+from agentweather.agents import llm
+from agentweather.agents.state import ForecastLedger
+from agentweather.config import settings
+
+_UNITS = {
+    "temperature": "°C",
+    "precipitation": " mm",
+    "precipitation_probability": "%",
+    "humidity": "%",
+    "uv_index": "",
+    "wind_speed": " km/h",
+    "wind_direction": "°",
+    "aqi": " US AQI",
+}
+
+_SYSTEM = (
+    "You are a concise weather desk writer. Using ONLY the numbers given, write a short "
+    "news-style forecast (2-4 sentences). Do not invent or change any number, and do not "
+    "add metrics that are not listed. Mention any alerts plainly."
+)
+
+
+def _facts(city_name: str, forecast: dict, alerts: list[dict]) -> str:
+    lines = [f"City: {city_name}",
+             (f"Forecast made at {forecast.get('as_of', '?')} "
+              f"for {forecast.get('horizon_hours', 24)} hours ahead.")]
+    for metric, reading in forecast.get("metrics", {}).items():
+        value = reading.get("value")
+        if value is None:
+            lines.append(f"- {metric}: unavailable")
+            continue
+        weak = " (low-skill, treat as rough)" if reading.get("low_skill") else ""
+        lines.append(f"- {metric}: {round(value, 1)}{_UNITS.get(metric, '')}{weak}")
+    if alerts:
+        lines.append("Alerts:")
+        for a in alerts:
+            lines.append(f"- [{a['severity']}] {a['message']} ({a['audience']})")
+    return "\n".join(lines)
+
+
+def _template(city_name: str, forecast: dict, alerts: list[dict]) -> str:
+    metrics = forecast.get("metrics", {})
+
+    def show(metric: str) -> str:
+        reading = metrics.get(metric, {})
+        value = reading.get("value")
+        if value is None:
+            return "unavailable"
+        return f"{round(value, 1)}{_UNITS.get(metric, '')}"
+
+    parts = [
+        (f"{city_name} — 24-hour outlook. Temperature around {show('temperature')} "
+         f"with {show('humidity')} humidity and air quality near {show('aqi')}."),
+        (f"Precipitation chance {show('precipitation_probability')} "
+         f"(up to {show('precipitation')}); winds {show('wind_speed')}; "
+         f"UV index {show('uv_index')}."),
+    ]
+    if alerts:
+        parts.append("Alerts: " + "; ".join(a["message"] for a in alerts))
+    else:
+        parts.append("No weather alerts in effect.")
+    return " ".join(parts)
+
+
+def report_node(state: ForecastLedger) -> dict:
+    reports: dict[str, str] = {}
+    all_alerts = state.get("alerts", [])
+    for city_key, forecast in state.get("forecasts", {}).items():
+        city_name = settings.CITIES[city_key].name if city_key in settings.CITIES else city_key
+        alerts = [a for a in all_alerts if a.get("city") == city_key]
+        facts = _facts(city_name, forecast, alerts)
+        text = llm.complete(facts, system=_SYSTEM)
+        if text is None:
+            text = _template(city_name, forecast, alerts)
+        reports[city_key] = text
+    return {"reports": reports}

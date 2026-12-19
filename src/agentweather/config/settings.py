@@ -90,6 +90,13 @@ API_FIELDS: dict[str, str] = {
     "aqi": "us_aqi",
 }
 
+# --- LLM (report agent) -------------------------------------------------------
+# Groq-hosted open models: a capable primary and a lighter fallback. On any LLM failure
+# the report agent falls back to a deterministic template; numbers are never invented.
+LLM_PRIMARY_MODEL = "openai/gpt-oss-120b"
+LLM_FALLBACK_MODEL = "openai/gpt-oss-20b"
+LLM_TIMEOUT_SECONDS = 30
+
 # --- Drift thresholds ---------------------------------------------------------
 PSI_THRESHOLD = 0.2
 MODEL_DRIFT_FACTOR = 1.5
@@ -101,6 +108,41 @@ LOW_SKILL_R2 = 0.3
 
 # Metrics whose values are angles in degrees; evaluated with wrap-aware (circular) error.
 CIRCULAR_METRICS = ["wind_direction"]
+
+# --- Alert rules --------------------------------------------------------------
+# Fixed hazard thresholds the alert agent applies to a forecast value. Each rule names
+# the metric, the inclusive lower bound that triggers it, a severity, the audience it
+# concerns, and a plain-language message. Rules are data, never invented at run time, and
+# the agent emits an alert only when a real forecast value crosses a threshold.
+@dataclass(frozen=True)
+class AlertRule:
+    metric: str
+    at_or_above: float
+    severity: str          # "advisory" | "warning" | "severe"
+    audience: str          # "public" | "sensitive" | "outdoor_workers"
+    message: str
+
+
+ALERT_RULES: list[AlertRule] = [
+    AlertRule("aqi", 101, "advisory", "sensitive",
+              "Air quality is unhealthy for sensitive groups; limit prolonged exertion."),
+    AlertRule("aqi", 151, "warning", "public",
+              "Air quality is unhealthy; everyone should reduce outdoor exertion."),
+    AlertRule("aqi", 201, "severe", "public",
+              "Air quality is very unhealthy; avoid outdoor activity."),
+    AlertRule("temperature", 36, "advisory", "outdoor_workers",
+              "High heat; outdoor workers should take shade and water breaks."),
+    AlertRule("temperature", 40, "warning", "public",
+              "Extreme heat; avoid sun exposure during peak hours."),
+    AlertRule("uv_index", 8, "advisory", "public",
+              "Very high UV; use sun protection."),
+    AlertRule("uv_index", 11, "warning", "public",
+              "Extreme UV; minimise midday sun exposure."),
+    AlertRule("wind_speed", 40, "advisory", "public",
+              "Strong winds; secure loose objects."),
+    AlertRule("precipitation", 10, "advisory", "public",
+              "Heavy rain expected; possible local flooding."),
+]
 
 # --- Feature groups -----------------------------------------------------------
 # Bump the version when the stored schema changes: v2 adds per-metric <metric>_source

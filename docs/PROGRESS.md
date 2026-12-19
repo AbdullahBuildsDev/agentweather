@@ -15,10 +15,11 @@ A short daily log of what was done and how far the project has come. See
 | Backfill | Done (local Parquet) |
 | EDA | Done |
 | Feature engineering | Done |
-| Models + evaluation | Done (val-selected, test-reported, refit; honest 14/16, 6 low-skill) |
+| Models + evaluation | Done (val-selected, test-reported, refit; honest 14/16, 7 low-skill) |
 | Explainability | Done (SHAP; robust to dropped columns) |
 | Feature store + registry | Done (Hopsworks + local fallback) |
-| Agents | Not started |
+| Inference path | Done (champion → baseline fallback → empty+flag, never invented) |
+| Agents | Done (forecast / alert / report / drift LangGraph + Groq; offline-tested) |
 | Automation: hourly ingestion | Live (GitHub Actions, verified); fails loud on cloud outage |
 | Automation: daily training | Runnable in CI (reads store, mirrors champions, artifact) |
 | Collect → learn loop | Connected (training rebuilds from the growing raw group) |
@@ -26,6 +27,26 @@ A short daily log of what was done and how far the project has come. See
 | Report | Draft |
 
 ## Log
+
+### 2026-12-20 — Day 5 (Phase 7: the agent layer)
+Built the "Act" layer — four LangGraph nodes over one shared Forecast Ledger, wired linearly
+(forecast → alert → report → drift) so each step sees the previous results.
+- **Inference path** (`models/inference.py`): serves a 24h-ahead forecast from the latest
+  live features — the champion model where one is registered and present, the naive baseline
+  otherwise, and an empty, flagged value when neither is possible. A number is never invented.
+  Low-skill targets are marked from the last metrics report.
+- **Forecast agent** loads the live feature group per city and runs the inference path;
+  a city that cannot be forecast is recorded in the ledger's `errors`, not dropped.
+- **Alert agent** applies fixed hazard rules (`settings.ALERT_RULES`) for public, sensitive
+  groups and outdoor workers, keeping the most severe rule per metric; nothing is invented.
+- **Report agent** asks Groq (`gpt-oss-120b` → `gpt-oss-20b`) to phrase a news-style summary
+  from the real numbers, and falls back to a deterministic template built from the same
+  numbers when the LLM is unavailable — so a report is always produced and always factual.
+- **Drift agent** computes per-metric PSI (`monitoring/drift.py`) between the last week and
+  older history, reporting `insufficient_data` instead of a false "no drift".
+- Ran the graph end to end offline: real champion forecasts for both cities, AQI alerts
+  fired, reports written from the template (no key set). Eight new agent tests; the whole
+  suite is 61 green and `ruff check .` is clean.
 
 ### 2026-12-19 — Day 4 (CI was red; first-run bootstrap deadlock)
 A final read-only audit caught two real blockers the earlier commits introduced:

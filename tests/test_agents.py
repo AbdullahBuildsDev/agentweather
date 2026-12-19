@@ -1,4 +1,123 @@
-"""Tests for the agent graph and fallbacks."""
+"""Agent inference, alert rules, report fallback, drift and graph wiring (offline)."""
 
-def test_placeholder():
-    assert True
+import numpy as np
+import pandas as pd
+
+from agentweather.agents import (
+    alert_agent,
+    drift_agent,
+    forecast_agent,
+    graph,
+    report_agent,
+)
+from agentweather.config import settings
+from agentweather.models import inference, registry
+from agentweather.monitoring import drift
+
+
+def _live(city: str = "islamabad", aqi: float = 160.0, temp: float = 20.0) -> pd.DataFrame:
+    idx = pd.date_range("2026-01-01", periods=30, freq="h", tz="UTC")
+    frame = pd.DataFrame({"city": city, "timestamp": idx})
+    for metric in settings.TARGET_METRICS:
+        frame[metric] = 1.0
+    frame["aqi"] = aqi
+    frame["temperature"] = temp
+    return frame
+
+
+def _fake_store_factory(frames: dict):
+    class _FakeStore:
+        def read(self, name):
+            return frames.get(name)
+    return lambda *a, **k: _FakeStore()
+
+
+# --- inference ----------------------------------------------------------------
+
+def test_inference_falls_back_to_baseline_when_no_champion(tmp_path):
+    out = inference.forecast_city(_live(), "islamabad",
+                                  models_dir=tmp_path, reports_dir=tmp_path)
+    aqi = out["metrics"]["aqi"]
+    assert aqi["model"] == "baseline"       # no champion -> persistence
+    assert aqi["value"] == 160.0            # the current value carried forward
+    assert out["horizon_hours"] == settings.FORECAST_HORIZON_HOURS
+
+
+def test_inference_never_invents_a_missing_metric(tmp_path):
+    frame = _live()
+    frame["aqi"] = np.nan                    # no current value to persist
+    out = inference.forecast_city(frame, "islamabad",
+                                  models_dir=tmp_path, reports_dir=tmp_path)
+    assert out["metrics"]["aqi"]["value"] is None
+    assert out["metrics"]["aqi"]["model"] is None
+
+
+# --- alerts -------------------------------------------------------------------
+
+def test_alert_keeps_only_the_strongest_rule_per_metric():
+    state = {"forecasts": {"islamabad": {"metrics": {
+        "aqi": {"value": 160.0, "low_skill": False},
+        "temperature": {"value": 20.0, "low_skill": False},
+    }}}}
+    alerts = alert_agent.alert_node(state)["alerts"]
+    aqi_alerts = [a for a in alerts if a["metric"] == "aqi"]
+    assert len(aqi_alerts) == 1
+    assert aqi_alerts[0]["severity"] == "warning"   # 160 >= 151, below the 201 severe rule
+    assert not any(a["metric"] == "temperature" for a in alerts)  # 20C triggers nothing
+
+
+def test_alert_skips_metrics_with_no_value():
+    state = {"forecasts": {"lahore": {"metrics": {"aqi": {"value": None}}}}}
+    assert alert_agent.alert_node(state)["alerts"] == []
+
+
+# --- report -------------------------------------------------------------------
+
+def test_report_template_uses_real_numbers_without_an_llm(monkeypatch):
+    monkeypatch.setattr(report_agent.llm, "complete", lambda *a, **k: None)  # LLM unavailable
+    state = {
+        "forecasts": {"islamabad": {"as_of": "2026-01-01T00:00:00+00:00",
+                                    "horizon_hours": 24,
+                                    "metrics": {"temperature": {"value": 31.4},
+                                                "aqi": {"value": 160.0}}}},
+        "alerts": [{"city": "islamabad", "message": "Air quality is unhealthy.",
+                    "severity": "warning", "audience": "public"}],
+    }
+    report = report_agent.report_node(state)["reports"]["islamabad"]
+    assert "31.4" in report and "160" in report
+    assert "unhealthy" in report.lower()
+
+
+# --- drift --------------------------------------------------------------------
+
+def test_psi_is_near_zero_for_the_same_distribution_and_high_for_a_shift():
+    rng = np.random.default_rng(0)
+    base = pd.Series(rng.normal(0, 1, 2000))
+    same = pd.Series(rng.normal(0, 1, 2000))
+    shifted = pd.Series(rng.normal(4, 1, 2000))
+    assert drift.psi(base, same) < 0.1
+    assert drift.psi(base, shifted) > settings.PSI_THRESHOLD
+
+
+def test_drift_reports_insufficient_data_rather_than_false_calm():
+    small = pd.DataFrame({"temperature": [1.0, 2.0, 3.0]})
+    result = drift.data_drift(small, small, metrics=["temperature"])
+    assert result["temperature"]["status"] == "insufficient_data"
+
+
+# --- graph end to end ---------------------------------------------------------
+
+def test_graph_runs_end_to_end_offline(monkeypatch):
+    monkeypatch.setattr(registry, "champion_entry", lambda *a, **k: None)  # force baseline
+    monkeypatch.setattr(forecast_agent, "load_live_frames",
+                        lambda *a, **k: {"islamabad": _live()})
+    monkeypatch.setattr(report_agent.llm, "complete", lambda *a, **k: None)
+    monkeypatch.setattr(drift_agent, "FeatureStore",
+                        _fake_store_factory({settings.FG_RAW: _live()}))
+
+    ledger = graph.run(as_of="2026-01-01T00:00:00+00:00")
+    assert "islamabad" in ledger["forecasts"]
+    assert ledger["forecasts"]["islamabad"]["metrics"]["aqi"]["value"] == 160.0
+    assert any(a["metric"] == "aqi" for a in ledger["alerts"])
+    assert ledger["reports"]["islamabad"]
+    assert "islamabad" in ledger["drift"]

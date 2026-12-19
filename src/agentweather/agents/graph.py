@@ -1,3 +1,49 @@
-"""Build the LangGraph graph wiring the four agents over one shared state."""
+"""Wire the four agents into one LangGraph over a shared Forecast Ledger.
 
-# TODO: implement
+The flow is linear — forecast, then alert, then report, then drift — so each step sees the
+previous steps' results in one shared state and there are no concurrent writes to reconcile.
+``run`` builds the graph, invokes it on a fresh ledger and returns the final state.
+"""
+
+from __future__ import annotations
+
+from langgraph.graph import END, START, StateGraph
+
+from agentweather.agents.alert_agent import alert_node
+from agentweather.agents.drift_agent import drift_node
+from agentweather.agents.forecast_agent import forecast_node
+from agentweather.agents.report_agent import report_node
+from agentweather.agents.state import ForecastLedger, new_ledger
+
+
+def build_graph():
+    graph = StateGraph(ForecastLedger)
+    graph.add_node("forecast", forecast_node)
+    graph.add_node("alert", alert_node)
+    graph.add_node("report", report_node)
+    graph.add_node("drift", drift_node)
+
+    graph.add_edge(START, "forecast")
+    graph.add_edge("forecast", "alert")
+    graph.add_edge("alert", "report")
+    graph.add_edge("report", "drift")
+    graph.add_edge("drift", END)
+    return graph.compile()
+
+
+def run(as_of: str | None = None) -> ForecastLedger:
+    """Run the full agent graph once and return the final ledger."""
+    return build_graph().invoke(new_ledger(as_of))
+
+
+def main() -> None:
+    ledger = run()
+    print(f"Forecast as of {ledger.get('as_of') or 'latest'}")
+    for city_key, report in ledger.get("reports", {}).items():
+        print(f"\n== {city_key} ==\n{report}")
+    alerts = ledger.get("alerts", [])
+    print(f"\n{len(alerts)} alert(s); {len(ledger.get('errors', []))} error(s).")
+
+
+if __name__ == "__main__":
+    main()
