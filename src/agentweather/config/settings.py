@@ -105,3 +105,10 @@ TEST_FRACTION = 0.2
 RANDOM_STATE = 42
 MODELS_DIR = Path("models/artifacts")
 REPORTS_DIR = Path("reports")
+REGISTRY_PATH = MODELS_DIR / "registry.json"
+
+# --- Feature store ------------------------------------------------------------
+# Local Parquet buffer: written on every run, and the fallback when Hopsworks is
+# unavailable or its free-tier quota is hit.
+FEATURE_STORE_DIR = DATA_DIR / "feature_store"
+HOPSWORKS_DEFAULT_HOST = "eu-west.cloud.hopsworks.ai"

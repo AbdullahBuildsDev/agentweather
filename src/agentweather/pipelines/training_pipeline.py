@@ -14,7 +14,7 @@ import joblib
 import pandas as pd
 
 from agentweather.config import settings
-from agentweather.models import baseline, classical, dataset, evaluate
+from agentweather.models import baseline, classical, dataset, evaluate, registry
 
 
 def evaluate_city_metric(frame: pd.DataFrame, metric: str) -> list[dict] | None:
@@ -66,7 +66,9 @@ def run(models_dir: Path = settings.MODELS_DIR,
                 continue
             rows, best_name, best, base_rmse = result
             all_rows.extend(rows)
-            if best["scores"]["rmse"] < base_rmse:
+            promoted = registry.register(
+                city.key, metric, best_name, best["scores"]["rmse"], base_rmse)
+            if promoted:
                 path = models_dir / f"{city.key}__{metric}__{best_name}.joblib"
                 joblib.dump(best["model"], path)
 

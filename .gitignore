@@ -18,6 +18,7 @@ venv/
 *.joblib
 data/raw/
 data/processed/
+data/feature_store/
 models/artifacts/
 
 # OS / editor

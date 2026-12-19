@@ -17,7 +17,7 @@ A short daily log of what was done and how far the project has come. See
 | Feature engineering | Done |
 | Models + evaluation | Done (baseline + classical) |
 | Explainability | Done (SHAP) |
-| Feature store | Not started |
+| Feature store + registry | Done (Hopsworks + local fallback) |
 | Agents | Not started |
 | Automation (Actions wired) | Not started |
 | Dashboard + deploy | Not started |
@@ -93,3 +93,17 @@ A short daily log of what was done and how far the project has come. See
   confirms the engineered features carry the signal. 2 explainability tests pass.
 - Accounts ready and verified: Groq (LLM) and Hopsworks (project `agentweather_abdullah`).
 - Next: feature store + model registry (Hopsworks), then the agent layer.
+
+### 2026-12-19 — Day 3 (feature store + registry)
+- Reliability policy baked in: one primary + one verified fallback per component; on total
+  failure, leave empty and flag — never fill wrong data (see PLAN "Reliability").
+- `store/local_store`: local Parquet store, always written — the buffer and fallback.
+- `store/hopsworks_client`: fail-safe login (returns None instead of raising).
+- `store/feature_store`: writes local always and inserts into Hopsworks when reachable;
+  reads prefer Hopsworks, fall back to local.
+- `store_pipeline`: published `raw_observations` and `training_features` for both cities.
+  Verified live: feature groups created on Hopsworks (project 62613) and buffered locally.
+- `models/registry`: champion/challenger with a baseline gate — a challenger is promoted
+  only if it beats both the champion and the naive baseline; wired into training.
+- 5 store tests pass (upsert, missing read, promotion gate, champion keep, local fallback).
+- Next: the agent layer (LangGraph forecast/alert/report/drift + Groq LLM wrapper).
