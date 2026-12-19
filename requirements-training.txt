@@ -6,4 +6,6 @@ pyarrow
 python-dotenv
 requests
 scikit-learn
-hopsworks
+# The `python` extra provides the delta-rs reader/writer the non-Spark client needs to
+# read the offline feature groups and write to the model registry.
+hopsworks[python]

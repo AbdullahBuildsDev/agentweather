@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read   # read a previous run's buffer artifact
 
 concurrency:
   group: feature-pipeline
@@ -23,6 +24,16 @@ jobs:
           python-version: "3.11"
           cache: pip
       - run: pip install -r requirements-pipeline.txt
+      - name: Restore previous buffer (best effort)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list --workflow=feature_pipeline.yml --status=success \
+                 -L 1 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
+          if [ -n "$id" ]; then
+            gh run download "$id" -n feature-buffer -D data/feature_store/ || true
+          fi
       - name: Run feature pipeline
         run: python -m agentweather.pipelines.feature_pipeline
         env:

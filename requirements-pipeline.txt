@@ -1,7 +1,9 @@
-# Slim dependencies for the scheduled ingestion job (keeps the hourly run fast).
+# Dependencies for the scheduled ingestion job. The `python` extra pulls the delta-rs
+# writer (hops-deltalake) that Hopsworks needs to insert from a non-Spark client; without
+# it the cloud insert fails and data is only buffered on the ephemeral runner.
 pandas
 numpy
 pyarrow
 python-dotenv
 requests
-hopsworks
+hopsworks[python]

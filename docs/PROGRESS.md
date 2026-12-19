@@ -27,6 +27,25 @@ A short daily log of what was done and how far the project has come. See
 
 ## Log
 
+### 2026-12-19 — Day 4 (collection was not persisting to the cloud)
+Reading the live GitHub Actions logs (not just the code) surfaced the real problem: the
+hourly job reported success but **both cloud inserts failed every run** and the data only
+reached the runner's ephemeral local buffer.
+- **Root cause 1 — missing writer.** The slim pipeline installed bare `hopsworks`, so the
+  non-Spark client had no delta-rs writer and every insert raised *"Delta Lake (deltalake)
+  … required … install 'hops-deltalake'"*. Fixed by installing the `hopsworks[python]`
+  extra (it pulls `hops-deltalake`) in both the pipeline and training requirements.
+- **Root cause 2 — schema drift.** The v1 raw group's schema no longer matched the frame
+  (*"Features are not compatible with Feature Group schema"*). The move to feature-group
+  **version 2** (fresh groups that infer the new per-metric schema) resets this.
+- **Why it looked green.** The old code swallowed the insert error and the fail-loud check
+  only caught a login failure. The round-2 `cloud_write_failed` signal now fails the run on
+  an insert failure too, so a future outage shows red instead of a false success.
+- **Buffer accumulation.** The hourly job now restores the previous run's buffer artifact at
+  start (best-effort), so the local fallback grows across runs instead of starting empty.
+- Forecasts were never affected: training regenerates from the Open-Meteo backfill, so it
+  always trained on real, current data; what was missing was durable live collection.
+
 ### 2026-12-19 — Day 4 (foundation hardening, round 2)
 A second audit found real gaps in the round-1 design; fixed:
 - **Champion gate actually works in CI.** `model_store.load()` now runs at the start of
