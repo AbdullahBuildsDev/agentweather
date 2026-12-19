@@ -29,7 +29,6 @@ jobs:
           PYTHONPATH: src
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
           HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
-          AQICN_TOKEN: ${{ secrets.AQICN_TOKEN }}
       - name: Upload local buffer as a safety mirror
         if: always()
         uses: actions/upload-artifact@v4

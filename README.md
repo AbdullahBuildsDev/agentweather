@@ -31,13 +31,16 @@ for daily progress. The project brief and a plain-language explainer are in [`do
 
 ## Tech stack
 
-- **Data:** Open-Meteo (primary, live + historical) + AQICN (secondary AQI)
-- **Feature store & model registry:** Hopsworks
-- **Models:** scikit-learn, statsmodels / Prophet, TensorFlow (LSTM)
+- **Data:** Open-Meteo (live + historical weather, air quality). AQI comes from
+  Open-Meteo's air-quality model; it has no silent backup — if unavailable, AQI is left
+  empty and flagged. (AQICN was evaluated as a secondary AQI source but is not wired in:
+  its readings can be stale, which conflicts with the no-wrong-data policy.)
+- **Feature store & model registry:** Hopsworks (local Parquet buffer as the fallback)
+- **Models:** scikit-learn (classical); statsmodels / Prophet and TensorFlow (LSTM) planned
 - **Agents:** LangGraph + Groq (LLM)
 - **Automation:** GitHub Actions
 - **Dashboard:** Streamlit
-- **Explainability:** SHAP / LIME
+- **Explainability:** SHAP (LIME planned)
 
 ## Setup
 

@@ -40,6 +40,11 @@ swapped silently; the origin of every value is stored on the row.
 UV index and precipitation probability come from the Historical Forecast API
 because they can be empty in the ERA5 archive.
 
+AQI has no silent backup: if the Open-Meteo air-quality model is unavailable, the value is
+left empty and flagged rather than filled from another source. AQICN was evaluated as a
+secondary AQI source but left unwired because its readings can be stale, which would break
+the no-wrong-data policy; a freshness-checked AQICN fallback is possible future work.
+
 ## Data handling rules
 
 - **No silent source switching.** A backup is used only when the primary is down,

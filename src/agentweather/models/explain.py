@@ -23,7 +23,7 @@ SAMPLE_SIZE = 500
 TOP_N = 10
 
 
-def _mean_abs_shap(pipeline, features: pd.DataFrame) -> np.ndarray:
+def _mean_abs_shap(pipeline, features: pd.DataFrame) -> pd.Series:
     """Mean absolute SHAP value per feature, on the pipeline's preprocessed inputs."""
     preprocess, model = pipeline[:-1], pipeline[-1]
     transformed = preprocess.transform(features)
@@ -33,7 +33,10 @@ def _mean_abs_shap(pipeline, features: pd.DataFrame) -> np.ndarray:
     else:
         explainer = shap.LinearExplainer(model, transformed)
         values = explainer.shap_values(transformed)
-    return np.abs(values).mean(axis=0)
+    # Use the names the preprocessing emits: an imputer can drop an all-NaN column, so the
+    # transformed width may be smaller than the input and must not be assumed equal.
+    names = preprocess.get_feature_names_out(features.columns)
+    return pd.Series(np.abs(values).mean(axis=0), index=names)
 
 
 def explain_model(pipeline, frame: pd.DataFrame, metric: str,
@@ -43,8 +46,7 @@ def explain_model(pipeline, frame: pd.DataFrame, metric: str,
     features, _ = dataset.make_xy(test_df, metric)
     if len(features) > sample_size:
         features = features.sample(sample_size, random_state=settings.RANDOM_STATE)
-    importance = _mean_abs_shap(pipeline, features)
-    return pd.Series(importance, index=features.columns).sort_values(ascending=False)
+    return _mean_abs_shap(pipeline, features).sort_values(ascending=False)
 
 
 def explain_all(models_dir: Path = settings.MODELS_DIR,
