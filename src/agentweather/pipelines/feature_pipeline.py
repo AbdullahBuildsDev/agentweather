@@ -1,19 +1,25 @@
 """Hourly pipeline: fetch recent data, engineer features, write to the store.
 
-Runs on a schedule (GitHub Actions). For each city it pulls the most recent hours,
-upserts them into the raw group, engineers live features and upserts those too. Writes
-go to the local buffer always and to Hopsworks when reachable, so history accumulates in
-the cloud while a local copy survives any quota outage.
+Runs on a schedule (GitHub Actions). For each city it pulls the most recent hours plus a
+warm-up tail, engineers features over the whole window, and publishes only the
+fully-formed rows. The warm-up matters: lag and rolling features need history, so the
+oldest rows of a short window would have empty `lag24`/`roll24`. Publishing those would
+overwrite complete rows already stored (upsert keeps the last write), silently degrading
+history — so they are dropped. Writes go to the local buffer always and to Hopsworks when
+reachable.
 """
 
 from __future__ import annotations
 
 from agentweather.config import settings
 from agentweather.data.fetch import fetch_city_recent
+from agentweather.features import engineering
 from agentweather.features.build import build_features
 from agentweather.store.feature_store import FeatureStore
 
 RECENT_HOURS = 48
+# History needed before the first published row so its lag/rolling features are populated.
+WARMUP_HOURS = max(max(engineering.LAGS), max(engineering.ROLLING_WINDOWS))
 
 
 def run(hours: int = RECENT_HOURS) -> dict:
@@ -21,13 +27,14 @@ def run(hours: int = RECENT_HOURS) -> dict:
     summary: dict = {"cloud_available": store.cloud_available, "cities": {}}
 
     for city in settings.CITIES.values():
-        raw = fetch_city_recent(city, hours)
+        raw = fetch_city_recent(city, hours + WARMUP_HOURS)
         store.write(settings.FG_RAW, raw, "Raw hourly observations")
 
         features = build_features(raw, with_targets=False)
-        store.write(settings.FG_LIVE, features, "Live engineered features")
+        live = features.iloc[WARMUP_HOURS:].tail(hours)
+        store.write(settings.FG_LIVE, live, "Live engineered features")
 
-        summary["cities"][city.key] = len(raw)
+        summary["cities"][city.key] = len(live)
 
     return summary
 
@@ -37,7 +44,7 @@ def main() -> None:
     where = "Hopsworks + local" if summary["cloud_available"] else "local only"
     print(f"Ingested recent data ({where}):")
     for city, count in summary["cities"].items():
-        print(f"  {city}: {count} hours")
+        print(f"  {city}: {count} live feature rows")
 
 
 if __name__ == "__main__":

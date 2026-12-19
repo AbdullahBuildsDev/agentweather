@@ -25,6 +25,14 @@ A short daily log of what was done and how far the project has come. See
 
 ## Log
 
+### 2026-12-19 — Day 4 (live ingestion hardening)
+- The hourly job now fetches a warm-up tail before the published window and publishes
+  only rows whose lag/rolling features are fully formed. Previously the oldest ~24 rows
+  of each 48-row window had empty `lag24`/`roll24` and overwrote complete rows already in
+  the store (upsert keeps the last write), silently degrading history.
+- Raw observations still cover the whole window; only the live-features group is trimmed
+  to warmed-up rows. Test pins the invariant (no NaN lag24/roll24 past the warm-up).
+
 ### 2026-12-19 — Day 4 (foundation hardening: provenance & reliability)
 Following a full audit of the offline core, hardening the data layer before the agents
 build on it, so no stale or silently-swapped value can propagate.

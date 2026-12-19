@@ -52,6 +52,14 @@ def test_align_fills_missing_hours():
     assert len(aligned) == 10
 
 
+def test_rows_past_the_warmup_have_complete_lag_and_rolling_features():
+    frame = engineering.add_features(_frame(72))
+    warmup = max(max(engineering.LAGS), max(engineering.ROLLING_WINDOWS))
+    tail = frame.iloc[warmup:]
+    assert tail["temperature_lag24"].notna().all()
+    assert tail["temperature_roll24_mean"].notna().all()
+
+
 def test_out_of_range_values_are_flagged_and_cleared():
     frame = _frame(10)
     frame.loc[2, "humidity"] = 500
