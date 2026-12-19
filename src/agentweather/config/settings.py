@@ -30,6 +30,10 @@ CITIES: dict[str, City] = {
 
 FORECAST_HORIZON_HOURS = 24
 
+# A live forecast whose newest row is older than this is flagged stale: ingestion is hourly,
+# so a few hours of slack covers a throttled run without masking a real ingestion stall.
+LIVE_STALE_HOURS = 6
+
 # Metrics predicted for every city.
 TARGET_METRICS = [
     "aqi",

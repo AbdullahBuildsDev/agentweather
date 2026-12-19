@@ -45,6 +45,18 @@ def test_inference_falls_back_to_baseline_when_no_champion(tmp_path):
     assert out["horizon_hours"] == settings.FORECAST_HORIZON_HOURS
 
 
+def test_inference_flags_stale_data(tmp_path):
+    out = inference.forecast_city(_live(), "islamabad",   # _live() is dated well in the past
+                                  models_dir=tmp_path, reports_dir=tmp_path)
+    assert out["stale"] is True
+    assert out["data_age_hours"] > settings.LIVE_STALE_HOURS
+
+    fresh = _live()
+    fresh["timestamp"] = pd.date_range(end=pd.Timestamp.now(tz="UTC"), periods=30, freq="h")
+    out2 = inference.forecast_city(fresh, "islamabad", models_dir=tmp_path, reports_dir=tmp_path)
+    assert out2["stale"] is False
+
+
 def test_inference_never_invents_a_missing_metric(tmp_path):
     frame = _live()
     frame["aqi"] = np.nan                    # no current value to persist
@@ -116,6 +128,15 @@ def test_report_template_uses_real_numbers_without_an_llm(monkeypatch):
     report = report_agent.report_node(state)["reports"]["islamabad"]
     assert "31.4" in report and "160" in report
     assert "unhealthy" in report.lower()
+
+
+def test_report_falls_back_when_the_llm_drops_a_number(monkeypatch):
+    monkeypatch.setattr(report_agent.llm, "complete",
+                        lambda *a, **k: "Mild and pleasant, nothing notable to report.")
+    state = {"forecasts": {"islamabad": {"metrics": {"temperature": {"value": 31.4}}}}}
+    out = report_agent.report_node(state)
+    assert "31.4" in out["reports"]["islamabad"]            # template used, real number kept
+    assert any("did not match" in e for e in out["errors"])
 
 
 # --- drift --------------------------------------------------------------------

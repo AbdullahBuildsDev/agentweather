@@ -42,7 +42,11 @@ def forecast_node(state: ForecastLedger) -> dict:
         errors.append("forecast: no live features available")
     for city_key, frame in frames.items():
         try:
-            forecasts[city_key] = inference.forecast_city(frame, city_key)
+            result = inference.forecast_city(frame, city_key)
+            forecasts[city_key] = result
+            if result.get("stale"):
+                errors.append(f"forecast: {city_key} live data is stale "
+                              f"({result['data_age_hours']}h old)")
         except Exception as exc:  # noqa: BLE001 - one city's failure does not stop the rest
             errors.append(f"forecast: {city_key} failed ({exc})")
     return {"forecasts": forecasts, "errors": errors}

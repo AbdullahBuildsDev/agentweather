@@ -29,10 +29,23 @@ _SYSTEM = (
 )
 
 
+def _expected_numbers(forecast: dict) -> list[str]:
+    """The forecast values as they are shown to the LLM, for checking its output."""
+    nums = []
+    for reading in forecast.get("metrics", {}).values():
+        value = reading.get("value")
+        if value is not None:
+            nums.append(f"{round(value, 1)}")
+    return nums
+
+
 def _facts(city_name: str, forecast: dict, alerts: list[dict]) -> str:
     lines = [f"City: {city_name}",
              (f"Forecast made at {forecast.get('as_of', '?')} "
               f"for {forecast.get('horizon_hours', 24)} hours ahead.")]
+    if forecast.get("stale"):
+        lines.append(f"NOTE: the data is {forecast.get('data_age_hours')}h old (stale); "
+                     "say so.")
     for metric, reading in forecast.get("metrics", {}).items():
         value = reading.get("value")
         if value is None:
@@ -75,6 +88,8 @@ def _template(city_name: str, forecast: dict, alerts: list[dict]) -> str:
     weak = [m for m, r in metrics.items()
             if r.get("value") is not None and r.get("low_skill")]
     notes = []
+    if forecast.get("stale"):
+        notes.append(f"based on data {forecast.get('data_age_hours')}h old (stale)")
     if baseline_served:
         notes.append("carried forward from the latest reading (no model): "
                      + ", ".join(baseline_served))
@@ -97,6 +112,11 @@ def report_node(state: ForecastLedger) -> dict:
             text = llm.complete(facts, system=_SYSTEM)
             if text is None:
                 errors.append(f"report: LLM unavailable for {city_key}; used template")
+                text = _template(city_name, forecast, alerts)
+            elif any(n not in text for n in _expected_numbers(forecast)):
+                # The LLM dropped or altered a number: never ship an unfaithful report.
+                errors.append(f"report: LLM output did not match the numbers for "
+                              f"{city_key}; used template")
                 text = _template(city_name, forecast, alerts)
         except Exception as exc:  # noqa: BLE001 - a report must never abort the graph
             errors.append(f"report: {city_key} failed ({exc})")

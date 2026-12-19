@@ -28,6 +28,17 @@ A short daily log of what was done and how far the project has come. See
 
 ## Log
 
+### 2026-12-20 - Day 5 (agent-layer hardening, part 2)
+Two more reliability gaps in the agent layer, each with a test:
+- **Stale data is flagged, not hidden.** The inference path records the age of the newest
+  live row; past `LIVE_STALE_HOURS` (6h) the forecast is marked `stale`, the forecast node
+  records it in the ledger, and the report says the data is old rather than presenting a
+  stale forecast as current.
+- **The LLM report is checked against the numbers.** After the model phrases the summary,
+  every forecast value it was given must appear verbatim; if any is missing or altered the
+  deterministic template is used instead and the swap is recorded. An unfaithful report is
+  never shipped.
+
 ### 2026-12-20 - Day 5 (agent-layer hardening)
 Tightened the new agent layer against the reliability policy, with a test for each case:
 - **No invented champion input.** Inference now declines the champion when a required

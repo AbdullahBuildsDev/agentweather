@@ -77,6 +77,7 @@ def forecast_city(frame: pd.DataFrame, city_key: str,
     ordered = frame.sort_values("timestamp")
     row = ordered.iloc[[-1]]
     as_of = pd.to_datetime(row["timestamp"].iloc[0], utc=True)
+    age_hours = (pd.Timestamp.now(tz="UTC") - as_of).total_seconds() / 3600
 
     metrics: dict[str, dict] = {}
     for metric in settings.TARGET_METRICS:
@@ -106,5 +107,7 @@ def forecast_city(frame: pd.DataFrame, city_key: str,
     return {
         "as_of": as_of.isoformat(),
         "horizon_hours": settings.FORECAST_HORIZON_HOURS,
+        "data_age_hours": round(age_hours, 1),
+        "stale": bool(age_hours > settings.LIVE_STALE_HOURS),
         "metrics": metrics,
     }
