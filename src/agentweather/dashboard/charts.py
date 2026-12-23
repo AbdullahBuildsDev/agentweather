@@ -113,6 +113,27 @@ def unit(metric: str) -> str:
     return settings.METRIC_UNITS.get(metric, "")
 
 
+def metric_label(metric: str) -> str:
+    """A display name with its unit, e.g. 'Precipitation probability (%)' or 'AQI (US AQI)'."""
+    name = metric.replace("_", " ").capitalize().replace("Aqi", "AQI").replace("Uv", "UV")
+    suffix = unit(metric).strip()
+    return f"{name} ({suffix})" if suffix else name
+
+
+def style_comparison(table: pd.DataFrame):
+    """The comparison table with one decimal and the AQI row tinted by its US AQI band."""
+    cities = [c for c in table.columns if c != "Metric"]
+
+    def tint(row: pd.Series) -> list[str]:
+        if row["Metric"] != metric_label("aqi"):
+            return [""] * len(row)
+        return ["" if c == "Metric" or pd.isna(row[c]) else
+                f"background-color:{aqi_color(row[c])}33;font-weight:600" for c in row.index]
+
+    return table.style.apply(tint, axis=1).format(
+        {c: "{:.1f}" for c in cities}, na_rep="n/a")
+
+
 def comparison_table(ledger: dict) -> pd.DataFrame:
     """Current forecast value per metric, one numeric column per city, for a side-by-side view.
 
@@ -121,9 +142,7 @@ def comparison_table(ledger: dict) -> pd.DataFrame:
     forecasts = ledger.get("forecasts", {})
     rows = []
     for metric in settings.TARGET_METRICS:
-        suffix = unit(metric).strip()
-        label = f"{metric.replace('_', ' ')} ({suffix})" if suffix else metric.replace("_", " ")
-        row = {"metric": label}
+        row = {"Metric": metric_label(metric)}
         for city_key in settings.CITIES:
             reading = forecasts.get(city_key, {}).get("metrics", {}).get(metric, {})
             value = reading.get("value")

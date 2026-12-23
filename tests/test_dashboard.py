@@ -138,3 +138,16 @@ def test_history_rows_survive_a_json_round_trip(tmp_path):
     ledger = {"history": snapshot.history_rows(frame)}
     loaded = snapshot.load_snapshot(snapshot.write_snapshot(ledger, tmp_path / "s.json"))
     assert loaded["history"][0]["aqi"] == 1.5
+
+
+def test_metric_labels_are_readable_and_carry_the_unit():
+    assert charts.metric_label("aqi") == "AQI (US AQI)"
+    assert charts.metric_label("precipitation_probability") == "Precipitation probability (%)"
+    assert charts.metric_label("uv_index").startswith("UV index")
+
+
+def test_the_comparison_table_tints_only_the_aqi_row():
+    table = charts.comparison_table(_ledger())
+    html_text = charts.style_comparison(table).to_html()
+    assert html_text.count("background-color") == 2           # one cell per city, AQI row only
+    assert charts.aqi_color(180.0)[1:].lower() in html_text.lower()

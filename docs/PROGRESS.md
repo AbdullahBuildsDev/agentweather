@@ -582,3 +582,14 @@ value can propagate.
   strongest first and each card tinted by severity.
 - The snapshot carries the observed values and the activity summary. Each section is built
   on its own, so one failing read leaves the others and the forecasts intact.
+
+## Dashboard polish
+- The page layout is set inside `main()`: a call at import time only reached the first visitor
+  of a server process, so later visitors got the narrow default layout.
+- Forecast cards carry one plain line (the AQI band, or "Same as the latest reading"); the model
+  name moved to the hover text and a single note explains the amber low-confidence edge.
+- The comparison table has readable metric names with units and an AQI row tinted by band.
+- Ten tabs became five (Compare and map, Trend and accuracy, Report and alerts, Data and
+  models, Monitoring), with EDA, model skill, explainability, drift, agent activity and health
+  as inner tabs.
+- The empty accuracy view says how many forecasts are waiting and when the first is scored.

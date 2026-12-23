@@ -19,8 +19,6 @@ from agentweather.config import settings
 from agentweather.dashboard import charts, snapshot
 from agentweather.utils.compass import bearing_name
 
-st.set_page_config(page_title="AgentWeather", page_icon="⛅", layout="wide")
-
 SNAPSHOT_FILE = settings.REPORTS_DIR / "forecast_snapshot.json"
 HORIZON = settings.FORECAST_HORIZON_HOURS
 PKT = "Asia/Karachi"
@@ -142,10 +140,11 @@ _MODEL_NAMES = {"ridge": "linear model", "random_forest": "random forest",
                 "mlp": "neural net", "sarimax": "statistical"}
 
 
-def _card(label: str, number: str, unit: str, tag: str, accent: str) -> str:
+def _card(label: str, number: str, unit: str, tag: str, accent: str, tooltip: str = "") -> str:
     unit_html = f"<span style='font-size:13px;color:#666;font-weight:500'> {unit}</span>" if unit else ""
     return (
-        f"<div style='border:1px solid #e6e6e6;border-left:5px solid {accent};"
+        f"<div title='{html.escape(tooltip, quote=True)}' style='border:1px solid #e6e6e6;"
+        f"border-left:5px solid {accent};"
         f"border-radius:8px;padding:12px 14px;height:120px;margin-bottom:12px;background:#fff;"
         f"display:flex;flex-direction:column;justify-content:space-between'>"
         f"<div style='color:#666;font-size:12px'>{label}</div>"
@@ -156,9 +155,10 @@ def _card(label: str, number: str, unit: str, tag: str, accent: str) -> str:
 
 def _forecast_cards(forecast: dict, city_key: str) -> None:
     items = list(forecast.get("metrics", {}).items())
+    any_low = False
     for start in range(0, len(items), 4):
         cols = st.columns(4)
-        for col, (metric, reading) in zip(cols, items[start:start + 4]):
+        for col, (metric, reading) in zip(cols, items[start:start + 4], strict=False):
             value = reading.get("value")
             unit = "" if value is None else charts.unit(metric).strip()
             if value is None:
@@ -167,25 +167,32 @@ def _forecast_cards(forecast: dict, city_key: str) -> None:
                 number = f"{bearing_name(value)} {round(value)}"
             else:
                 number = f"{round(value, 1)}"
+            low = bool(reading.get("low_skill"))
+            any_low = any_low or low
             if metric == "aqi":
                 accent = charts.aqi_color(value)
-            elif reading.get("low_skill"):
+            elif low:
                 accent = charts.STATUS_COLORS["warning"]
             else:
                 accent = charts.CITY_COLORS.get(city_key, "#257de0")
-            tags = []
-            if metric == "aqi" and value is not None:
-                tags.append(charts.aqi_category(value))
+            # One short line on the card; the model behind it is in the hover text and in the
+            # Model skill tab, and the amber edge is explained once under the cards.
             model = reading.get("model")
-            if model == "baseline":
-                tags.append("carried forward")
-            elif model:
-                tags.append(_MODEL_NAMES.get(model, model))
-            if reading.get("low_skill"):
-                tags.append("low confidence")
-            tag = html.escape(" · ".join(t for t in tags if t))
-            col.markdown(_card(_label(metric), number, unit, tag, accent),
+            if metric == "aqi" and value is not None:
+                tag = charts.aqi_category(value)
+            elif model == "baseline":
+                tag = "Same as the latest reading"
+            else:
+                tag = ""
+            tip = ("No model: repeats the latest reading" if model == "baseline"
+                   else f"Model: {_MODEL_NAMES.get(model, model)}" if model else "")
+            if low:
+                tip += ". Low confidence." if tip else "Low confidence."
+            col.markdown(_card(_label(metric), number, unit, html.escape(tag), accent, tip),
                          unsafe_allow_html=True)
+    if any_low:
+        st.caption("Cards with an amber edge are low confidence: the model explains little of "
+                   "how this value changes from day to day, so treat it as a rough guide.")
 
 
 def _eda_tab(city_key: str) -> None:
@@ -261,6 +268,9 @@ def _alerts_panel(alerts: list[dict], city_key: str, forecast: dict | None) -> N
 
 
 def main() -> None:
+    # Inside main(): this module is imported once per server process, so a call at import time
+    # would apply the wide layout to the first visitor only.
+    st.set_page_config(page_title="AgentWeather", page_icon="⛅", layout="wide")
     st.title("AgentWeather")
     st.caption("24-hour forecasts for Islamabad and Lahore, with alerts, a written outlook "
                "and model monitoring.")
@@ -298,14 +308,16 @@ def main() -> None:
                    f"{as_of_pkt.strftime('%d %b %H:%M')} PKT")
         _forecast_cards(forecast, city_key)
 
-    tabs = st.tabs(["Compare & map", "Trend", "Report & alerts", "EDA",
-                    "Model skill", "Explainability", "Drift", "Agent activity", "Health"])
-    (tab_compare, tab_trend, tab_report, tab_eda,
-     tab_skill, tab_shap, tab_drift, tab_activity, tab_health) = tabs
-
+    tab_compare, tab_trend, tab_report, tab_models, tab_monitor = st.tabs(
+        ["Compare & map", "Trend & accuracy", "Report & alerts", "Data & models", "Monitoring"])
+    with tab_models:
+        tab_eda, tab_skill, tab_shap = st.tabs(["EDA", "Model skill", "Explainability"])
+    with tab_monitor:
+        tab_drift, tab_activity, tab_health = st.tabs(["Drift", "Agent activity", "Health"])
     with tab_compare:
         st.subheader("Both cities, next 24 hours")
-        st.dataframe(charts.comparison_table(ledger), width="stretch", hide_index=True)
+        st.dataframe(charts.style_comparison(charts.comparison_table(ledger)),
+                     width="stretch", hide_index=True)
         metric = st.selectbox("Map metric", settings.TARGET_METRICS, key="map_metric")
         fig = charts.city_map_figure(ledger, metric)
         if fig is not None:
@@ -333,7 +345,9 @@ def main() -> None:
                         "it was made for has been observed.")
             else:
                 wait = max((first - pd.Timestamp.now(tz="UTC")).total_seconds() / 3600, 0)
-                st.info(f"No forecast has been scored yet. The first one is for "
+                pending = int((pd.to_datetime(history.loc[history["city"] == city_key,
+                                                          "timestamp"], utc=True) >= first).sum())
+                st.info(f"No forecast has been scored yet ({pending} waiting). The first is for "
                         f"{first.tz_convert(PKT).strftime('%d %b %H:%M')} PKT and will be "
                         f"scored once that hour has been observed, in about {wait:.0f} "
                         f"hour(s). This view fills in as the hourly runs continue.")

@@ -42,3 +42,20 @@ def test_accuracy_activity_and_audience_views_render(tmp_path, monkeypatch):
     assert "accuracy_metric" in [s.key for s in app.selectbox]
     assert "Template fallbacks" in [m.label for m in app.metric]
     assert any("Sensitive groups (1)" in t.label for t in app.tabs)
+
+
+def test_cards_are_plain_and_the_page_has_five_top_level_tabs(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setenv("SNAPSHOT_URL", str(_snapshot(tmp_path)))
+    monkeypatch.setenv("REPORTS_URL", "")
+    st.cache_data.clear()
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=90).run()
+    import re
+    cards = [m.value for m in app.markdown if "border-left:5px" in m.value]
+    assert len(cards) == 8
+    text = re.sub(r"title='[^']*'", "", " ".join(cards))     # the hover text may name the model
+    assert "linear model" not in text and "carried forward" not in text
+    labels = [t.label for t in app.tabs]
+    for label in ("Compare & map", "Trend & accuracy", "Report & alerts", "Data & models",
+                  "Monitoring", "EDA", "Drift", "Agent activity", "Health"):
+        assert label in labels
