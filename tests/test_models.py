@@ -150,3 +150,30 @@ def test_evaluate_uses_angular_error_for_wind_direction():
     result = training_pipeline.evaluate_city_metric(_training_frame(), "wind_direction")
     assert result is not None
     assert all(r["circular"] for r in result["rows"])
+
+
+def test_mlp_early_stops_on_the_newest_rows_not_a_random_slice(monkeypatch):
+    from sklearn.neural_network import MLPRegressor
+
+    from agentweather.models import deep
+
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(300, 3))
+    y = 2 * x[:, 0] + rng.normal(scale=0.1, size=300)
+
+    trained_on = []
+    original = MLPRegressor.partial_fit
+
+    def spy(self, features, target):
+        trained_on.append(len(features))
+        return original(self, features, target)
+
+    monkeypatch.setattr(MLPRegressor, "partial_fit", spy)
+    model = deep.build_models()["mlp"].fit(x, y)
+    net = model.named_steps["model"]
+
+    assert deep.validation_split(300, 0.1) == 270
+    assert net.n_train_rows_ == 270 and net.validation_size_ == 30
+    assert set(trained_on) == {270}            # the newest 30 rows are never trained on
+    assert net.best_epoch_ >= 1 and np.isfinite(net.best_val_rmse_)
+    assert len(model.predict(x)) == 300
