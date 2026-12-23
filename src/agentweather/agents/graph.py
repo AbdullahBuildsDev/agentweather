@@ -18,7 +18,9 @@ from agentweather.agents.forecast_agent import forecast_node
 from agentweather.agents.report_agent import report_node
 from agentweather.agents.state import ForecastLedger, new_ledger
 from agentweather.config import settings
+from agentweather.monitoring import logging as run_log
 from agentweather.store import model_store
+from agentweather.store.feature_store import FeatureStore
 
 
 def build_graph():
@@ -55,12 +57,21 @@ def main() -> None:
     for err in errors:
         print(f"  ! {err}")
 
+    # Persist the run's logs before anything can end the run: a run that produced no forecast
+    # is exactly the one whose failures must be kept.
+    store = FeatureStore()
+    run_log.record_ledger_errors(errors)
+    written = run_log.flush(store)
+    if written:
+        print("logged: " + ", ".join(f"{n} {name} row(s)" for name, n in written.items()))
+    ledger["logs"] = run_log.recent_logs(store)
+
     # Fail loud: a run that produced no forecast at all is a failure, not a quiet success.
     if not ledger.get("forecasts"):
         sys.exit(1)
 
-    written = persist.persist(ledger)
-    print(f"persisted {written} forecast row(s) to '{settings.FG_FORECASTS}'")
+    rows = persist.persist(ledger, store)
+    print(f"persisted {rows} forecast row(s) to '{settings.FG_FORECASTS}'")
 
 
 if __name__ == "__main__":

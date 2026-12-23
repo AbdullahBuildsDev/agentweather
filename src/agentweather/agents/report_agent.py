@@ -143,7 +143,7 @@ def report_node(state: ForecastLedger) -> dict:
         alerts = [a for a in all_alerts if a.get("city") == city_key]
         try:
             facts = _facts(city_name, forecast, alerts)
-            text = llm.complete(facts, system=_SYSTEM)
+            text = llm.complete(facts, system=_SYSTEM, city=city_key)
             if text is None:
                 errors.append(f"report: LLM unavailable for {city_key}; used template")
                 text = _template(city_name, forecast, alerts)

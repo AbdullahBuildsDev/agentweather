@@ -225,6 +225,11 @@ FG_RAW = "raw_observations"
 FG_TRAINING = "training_features"
 FG_LIVE = "live_features"
 FG_FORECASTS = "forecasts"
+# Run logs kept in the store: LLM calls, drift events and failures (see monitoring.logging).
+FG_AGENT_CALLS = "agent_call_log"
+FG_DRIFT_LOG = "drift_log"
+FG_FAILURE_LOG = "failure_log"
+LOG_TEXT_LIMIT = 4000        # longest prompt / response text kept per log row
 
 # --- Local storage (buffer before the feature store) --------------------------
 DATA_DIR = Path("data")

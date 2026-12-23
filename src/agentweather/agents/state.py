@@ -18,6 +18,7 @@ class ForecastLedger(TypedDict, total=False):
     reports: dict              # city_key -> news-style report text
     drift: dict                # city_key -> drift status per metric
     errors: list[str]          # steps that failed (fail loud, not wrong)
+    logs: dict                 # newest rows of the stored agent-call / drift / failure logs
 
 
 def new_ledger(as_of: str | None = None) -> ForecastLedger:
