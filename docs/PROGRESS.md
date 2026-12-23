@@ -28,6 +28,30 @@ A short daily log of what was done and how far the project has come. See
 
 ## Log
 
+### 2026-12-23 - Day 8 (seed gap, slow ingestion, report rejections)
+Looked at what the live runs were actually doing after the merge and fixed three causes.
+- **Lahore was seeded with gaps.** The first v3 bootstrap succeeded but its log had two
+  warnings, both Lahore: the 3-year historical-forecast request timed out at 30s and the
+  recent-days request got a 429. The fetch marked those metrics missing and carried on, so
+  Lahore's UV index and precipitation probability (and its last week of weather) were seeded
+  empty. The client now fetches long ranges a year at a time with a pause, waits out a 429,
+  allows 60s per request and does not retry rejected requests. Backfills are strict: a failed
+  source raises instead of reading as missing, and the bootstrap refuses a history in which a
+  metric is mostly empty. Checked against the live API: 14 months of Lahore in two windows per
+  source, each request under 2s, 0% empty in every metric.
+- **Ingestion had slowed to 7-14 minutes.** The log timeline shows each Hopsworks insert
+  taking about 3 minutes (four per run); on 19 December the same four took 2.4 minutes in
+  total, and one run was cancelled at the 15-minute limit. The pipeline now makes one insert
+  per group for both cities, prints how long each write took, and the ingestion and agents
+  jobs have a 30-minute limit (the agents job can make four inserts against a 10-minute
+  limit). Why inserts slow down is not proven; it looks like cost that grows with the number
+  of commits, and the v3 groups start fresh. Watch the `wrote '...' in Ns` lines.
+- **LLM reports were always replaced by the template.** 23 of 24 city reports in the last
+  twelve agents runs were rejected by the old substring check, which looked for "323.0" in
+  text that said "323". The exact-number check from the review pass accepts the real model's
+  text, and a report now only has to contain the AQI and temperature values (a bearing left
+  out in words is thin, not wrong). Against the live model 12 of 12 reports for the real
+  forecasts are accepted; that is a small sample.
 ### 2026-12-23 - Day 8 (review fixes)
 Worked through the findings of a full audit on the `review-fixes` branch. Every acceptance
 check below was run, on the real backfill unless noted, with no credentials and nothing sent
