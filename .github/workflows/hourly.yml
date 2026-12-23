@@ -34,7 +34,7 @@ jobs:
           id=$(gh run list --workflow=hourly.yml --status=success \
                  -L 1 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
           if [ -n "$id" ]; then
-            gh run download "$id" -n feature-buffer -D data/feature_store/ || true
+            gh run download "$id" -n feature-buffer-v3 -D data/feature_store/ || true
           fi
       - name: Ingest the latest observations
         run: python -m agentweather.pipelines.feature_pipeline
@@ -59,7 +59,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feature-buffer
+          name: feature-buffer-v3
           path: data/feature_store/
           if-no-files-found: ignore
           retention-days: 7

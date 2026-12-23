@@ -54,12 +54,41 @@ class FeatureStore:
                     event_time="timestamp",
                     description=description,
                 )
-                group.insert(self._cloud_frame(name, frame),
+                group.insert(self._conform(group, self._cloud_frame(name, frame)),
                              write_options={"wait_for_job": False})
             except Exception as exc:  # noqa: BLE001 - keep local copy, don't break the run
                 self.cloud_write_failed = True
                 log.warning("Hopsworks insert for '%s' failed (%s); kept local only", name, exc)
         return rows
+
+    @staticmethod
+    def _conform(group, frame: pd.DataFrame) -> pd.DataFrame:
+        """Cast columns to the types the existing cloud group already declares.
+
+        A group created earlier may hold a numeric column as double where this frame has an
+        integer (or the reverse). Hopsworks rejects the insert on any such mismatch, so match
+        the group's type whenever the values convert without loss.
+        """
+        types = {f.name: str(f.type).lower() for f in getattr(group, "features", None) or []}
+        out = frame.copy()
+        for col in out.columns:
+            want = types.get(col)
+            if want is None:
+                continue
+            try:
+                if want in ("double", "float") and not pd.api.types.is_float_dtype(out[col]):
+                    out[col] = out[col].astype("float64")
+                elif want in ("int", "bigint", "smallint", "tinyint"):
+                    if pd.api.types.is_float_dtype(out[col]) and out[col].notna().all() \
+                            and (out[col] % 1 == 0).all():
+                        out[col] = out[col].astype("int64")
+                    continue
+                else:
+                    continue
+                log.info("Cast column '%s' to %s to match the cloud group", col, want)
+            except (TypeError, ValueError):
+                continue
+        return out
 
     def _cloud_frame(self, name: str, frame: pd.DataFrame) -> pd.DataFrame:
         """The stored, merged rows for just this write's keys.

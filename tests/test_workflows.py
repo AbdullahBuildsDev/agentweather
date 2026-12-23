@@ -46,3 +46,9 @@ def test_the_hourly_workflow_installs_what_both_steps_need():
     needed = (WORKFLOWS.parents[1] / "requirements-agents.txt").read_text()
     for package in ("hopsworks[python]", "langgraph", "groq", "scikit-learn", "requests"):
         assert package in needed
+
+
+def test_the_buffer_artifact_name_carries_the_feature_group_version():
+    from agentweather.config import settings
+    text = (WORKFLOWS / "hourly.yml").read_text()
+    assert text.count(f"feature-buffer-v{settings.FEATURE_GROUP_VERSION}") == 2

@@ -68,6 +68,12 @@ class LocalStore:
                              for m in settings.TARGET_METRICS)
             if "anomaly_flag" in merged.columns and has_labels:
                 merged["anomaly_flag"] = quality_flag(merged).astype(bool)
+            # combine_first turns an integer column into float when the union adds NaN rows;
+            # give back the incoming integer type wherever every merged value is whole.
+            for col in inc.columns:
+                if (pd.api.types.is_integer_dtype(inc[col]) and col in merged.columns
+                        and merged[col].notna().all()):
+                    merged[col] = merged[col].astype(inc[col].dtype)
             frame = merged.reset_index()
         frame.to_parquet(path, index=False)
         return len(frame)

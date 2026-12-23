@@ -124,3 +124,40 @@ def test_merge_does_not_keep_an_anomaly_flag_for_a_clean_surviving_value():
         assert out["temperature"].tolist() == [1.0, 2.0]       # the clean value survived
         assert out[src].tolist() == ["open_meteo", "open_meteo"]
         assert out["anomaly_flag"].tolist() == [False, False]   # so the flag is cleared
+
+
+def test_merge_with_older_rows_keeps_integer_columns_integer():
+    with tempfile.TemporaryDirectory() as tmp:
+        store = LocalStore(Path(tmp))
+        ts = pd.date_range("2026-01-01", periods=2, freq="h", tz="UTC")
+        old = pd.DataFrame({"city": "x", "timestamp": ts[:1], "temperature": [1.0]})
+        store.write("g", old)
+        new = pd.DataFrame({"city": "x", "timestamp": ts[1:], "temperature": [2.0],
+                            "day_of_week": [3]})
+        store.write("g", new)
+        got = store.read("g")
+        assert got["day_of_week"].isna().sum() == 1  # old row has no value, stays NaN
+
+
+def test_merge_keeps_integer_dtype_when_nothing_is_missing():
+    with tempfile.TemporaryDirectory() as tmp:
+        store = LocalStore(Path(tmp))
+        ts = pd.date_range("2026-01-01", periods=2, freq="h", tz="UTC")
+        store.write("g", pd.DataFrame({"city": "x", "timestamp": ts[:1], "day_of_week": [3]}))
+        store.write("g", pd.DataFrame({"city": "x", "timestamp": ts[1:], "day_of_week": [4]}))
+        assert store.read("g")["day_of_week"].dtype.kind == "i"
+
+
+def test_conform_casts_to_the_cloud_group_types():
+    class F:
+        def __init__(self, name, type_):
+            self.name, self.type = name, type_
+
+    class G:
+        features = [F("day_of_week", "double"), F("n", "bigint"), F("t", "double")]
+
+    frame = pd.DataFrame({"day_of_week": [1, 2], "n": [1.0, 2.0], "t": [0.5, 0.7]})
+    out = FeatureStore._conform(G(), frame)
+    assert out["day_of_week"].dtype.kind == "f"
+    assert out["n"].dtype.kind == "i"
+    assert out["t"].dtype.kind == "f"
