@@ -20,14 +20,18 @@ Sources are never swapped silently; the origin of every value is stored on the r
 | AQI | Historical Air Quality | - | `us_aqi` |
 
 UV index and precipitation probability are taken from the Historical Forecast API
-because they can be empty in the ERA5 archive. Cities: Islamabad and Lahore.
+because they are empty in the archive endpoint. Cities: Islamabad and Lahore.
+
+The archive and Historical Forecast endpoints return identical values for temperature,
+humidity, wind and precipitation (checked over 2024 and 2026 windows), so the backup source
+protects against an endpoint outage or an empty value, not against a different measurement.
 
 ## 2. Imputation strategy
 
 - Short gap: forward-fill a few hours using only already-known values.
 - Long outage or a value that fails validation: keep the row, set `anomaly_flag`,
   leave the gap empty, and record the outage in the drift log.
-- A backup source is used only when the primary is down, and the row is marked.
+- A backup source is used only when the primary has no value, and that metric's source label records it.
 
 ## 3. Model choices
 

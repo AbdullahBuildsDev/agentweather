@@ -4,10 +4,12 @@ AgentWeather runs for more than one city. Each city is processed independently:
 the same pipeline runs per city, rows are keyed by ``city`` in the feature store,
 and every city gets its own models.
 
-Data sources are fixed, never swapped silently. ERA5, the forecast reanalysis and
-the air-quality model are different products, so each metric is pinned to one
-primary source with an explicit backup order used in both backfill and the hourly
-job. This mapping is documented in the project report.
+Data sources are fixed, never swapped silently: each metric is pinned to one primary
+source with an explicit backup order used in both backfill and the hourly job, and the
+origin of every value is recorded. The archive and historical-forecast endpoints return
+identical values for the variables they share (checked), so the backup guards against an
+outage or an empty value, not against a different measurement; the air-quality model is a
+separate product with no backup. This mapping is documented in the project report.
 """
 
 from dataclasses import dataclass, field

@@ -13,21 +13,93 @@ A short daily log of what was done and how far the project has come. See
 | Plan & docs | Done |
 | Data layer (fetch) | Done (history + per-metric provenance, backup routing, source isolation) |
 | Backfill | Done (local Parquet) |
-| EDA | Done |
-| Feature engineering | Done |
-| Models + evaluation | Done (three families compared: classical champion + deep/statistical benchmarks; val-selected, test-reported, refit; honest 14/16, 7 low-skill) |
+| EDA | Done (notebook runs top to bottom with stored outputs; dashboard EDA tab) |
+| Feature engineering | Done (adds day-of-week and day-of-year) |
+| Models + evaluation | Done (three families on the same test rows: classical champions, MLP and rolling-origin SARIMAX benchmarks; family chosen on validation, promoted on the test window; honest 14/16 beat persistence, 7 low-skill) |
 | Explainability | Done (SHAP; robust to dropped columns) |
-| Feature store + registry | Done (Hopsworks + local fallback) |
+| Feature store + registry | Done (Hopsworks + local fallback; training reads stored features; registry version only on a champion change, old versions pruned) |
 | Inference path | Done (champion -> baseline fallback -> empty+flag, never invented) |
-| Agents | Done (forecast / alert / report / drift LangGraph + Groq; offline-tested) |
+| Agents | Done (forecast / alert / report / drift LangGraph + Groq; drift logs events, notifies and can request training; agent-call, drift and failure logs stored) |
 | Automation: hourly ingestion | Live (GitHub Actions, verified); fails loud on cloud outage |
 | Automation: daily training | Runnable in CI (reads store, mirrors champions, artifact) |
 | Collect -> learn loop | Connected (raw group seeded from backfill, then grown by live rows) |
-| Dashboard | Done (Streamlit: forecasts, alerts, report, skill, SHAP, drift, health); public-page correctness/honesty hardening done |
+| Dashboard | Done (Streamlit: forecasts, alerts, report, EDA, skill, SHAP, drift, health incl. failures across runs); not yet deployed, and the snapshot publisher is still open |
 | Report | Draft |
 
 ## Log
 
+### 2026-12-23 - Day 8 (review fixes)
+Worked through the findings of a full audit on the `review-fixes` branch. Every acceptance
+check below was run, on the real backfill unless noted, with no credentials and nothing sent
+to the cloud.
+- **Drift is calibrated (#1).** The fixed 0.2 PSI cut-off is replaced by max(0.2, the 95th
+  percentile of the PSI that same-length windows of the reference score against the rest of
+  it). Replaying 100 past weeks per city with no injected change: at most 15% of weeks flagged
+  per metric (mean 5.4%; before: AQI 97%, temperature 92%, humidity 88%). A +15 C temperature
+  shift is still flagged in both cities. Limit: a 7-day window only exposes a shift of about
+  10 C or more in temperature (+8 C is not flagged), so smaller changes are for model drift to
+  catch. Metrics with a reference too short or too zero-inflated to calibrate (precipitation)
+  stay `insufficient_data`.
+- **The drift agent acts (#2).** Added model drift: the error of the forecasts the champions
+  made over the last week against the hold-out error each was registered with, drift above
+  `MODEL_DRIFT_FACTOR` (1.5, previously unused), needing 24 matched pairs. Each event goes to
+  the drift log with the action taken and the run prints a workflow warning for the team. If
+  a champion's error drifted, or three or more metrics of one city did, the agent dispatches
+  the training workflow (`workflow_dispatch`). Dispatch is opt-in (`RETRAIN_ON_DRIFT=1` plus a
+  token, set only in the agents workflow, which now has `actions: write`) and has a 24h
+  cooldown; elsewhere the outcome is `retrain_recommended`. Tested with a mocked GitHub API;
+  the live dispatch has not been exercised yet. On the real data today there is nothing to
+  flag: data drift is `ok` everywhere it can be judged and model drift is
+  `insufficient_data` (no forecast history yet).
+- **Logs are stored (#3).** `monitoring/logging.py` buffers LLM calls (prompt, response,
+  latency, status), drift events and failures and writes them once per run to
+  `agent_call_log`, `drift_log` and `failure_log` (local buffer always, Hopsworks when
+  reachable). A real offline run left 2 call rows and 4 failure rows in the store. The Health
+  tab shows failures across runs and recent calls with a success rate; the Drift tab shows
+  model drift and the event log.
+- **SARIMAX is a real 24h-ahead forecast (#4).** It forecast one multi-step curve over up to
+  5,334 hours (forecast std 0.009 against 6.9 actual for temperature). It is now
+  SARIMAX(2,1,1)x(1,0,0,24) fitted on the recent history and run per test row from data up to
+  that row (filtered Kalman state, exact to statsmodels' own forecast, checked). Forecast
+  spread now matches the series (ratio about 1.0 for smooth metrics), all 16 targets are
+  scored on the same rows as the other families, median R2 went from -0.13 to 0.16 and
+  temperature from about 0 to 0.86. It still loses to persistence on 12 of 16 targets.
+- **EDA (#7).** The notebook failed because `eda.py` bound its default path at import time.
+  Fixed; it now has a section per metric, correlations and modelling implications, was
+  executed top to bottom from `notebooks/` and from the repo root, and keeps its outputs. The
+  dashboard has an EDA tab fed by `reports/eda_summary.json`. Wind direction uses circular
+  statistics.
+- **Report faithfulness (#8).** Numbers in LLM text are parsed and compared exactly: every
+  forecast value must appear and any number that was not in the facts rejects the text (29.3
+  for 9.3, invented figures and ranges now fall back to the template). A correct number
+  attached to the wrong metric cannot be detected from numbers alone.
+- **Alerts (#9, #10).** Rules for every metric, including cold and dry air (below-threshold
+  rules) and one rule per audience (public, sensitive groups, outdoor workers). Wind direction
+  has no rule of its own, since a bearing is not a hazard; it is attached to wind-speed
+  alerts. A non-numeric value skips only its own metric and is recorded in `errors`.
+- **Smaller fixes.** Training reads engineered features and targets from the store and
+  recomputes only the recent tail (equal to a full rebuild in a test; #13). Day-of-week and
+  day-of-year features (#14; accuracy is unchanged, champion RMSE moved +0.3% on median and
+  15 of 16 champion families are the same). The MLP stops early on the newest rows, not a
+  random slice (#15); it now beats persistence on 12 of 16 targets (8 before) but is still a
+  benchmark only. A registry version is made only when a champion is new or changes family, or
+  weekly for re-fitted ones, and only the newest three versions are kept (#18). Raw rows carry
+  `anomaly_flag` and the flag is recomputed after a merge (#19). The persistence fallback
+  declines an out-of-range reading instead of clipping it into a plausible number (#22).
+- **Docs (#16, #17, #20).** README and PLAN describe what exists. The promotion rule is worded
+  as it works: the family is chosen on validation and a model is promoted on the held-out
+  test window, which is stricter than the brief's "better on validation". The archive and
+  Historical Forecast endpoints return identical values for the variables they share
+  (largest difference 0.0 in 2024 and 2026 windows), so the backup is not an independent
+  source.
+- **Reports regenerated** from this code on the local backfill (data to 19 Dec): 14/16 beat
+  persistence, 13/16 beat climatology, 7/16 low-skill, 13 champions with SHAP, three
+  baseline-served targets.
+- **Not touched, as agreed:** the snapshot publisher, version pins and the trend panel on a
+  deploy.
+- **When merging:** feature-group version moves to 3 (new columns), so run the bootstrap
+  workflow once to seed the new raw group; the old v2 groups are left alone. The SARIMAX tests
+  skip in CI because the slim `requirements.txt` has no statsmodels; they ran locally.
 ### 2026-12-23 - Day 8 (dashboard correctness and honesty hardening)
 Worked through an audit of the dashboard for public deploy and fixed the real issues so the
 page cannot mislead a visitor:
@@ -130,10 +202,14 @@ data to read:
 ### 2026-12-20 - Day 5 (drift: season-aware reference)
 Data drift was comparing the recent week against all earlier history, so ordinary weather
 seasonality (a winter week against three years of mixed seasons) could register as drift.
-The reference is now drawn only from the same season - the current window's months and the
-month on either side, wrapping December to January, across all earlier years - so a genuine
-shift is needed to trip it. Covered by a same-season-vs-off-season test.
+The reference was changed to the same season: the current window's months and the month on
+either side, wrapping December to January, across all earlier years.
 
+Correction (2026-12-23): this did not remove the false alarms. Replaying 100 past weeks per
+city with no injected change still flagged AQI in 97% of weeks, temperature in 92% and
+humidity in 88%, because a week of hourly weather is strongly autocorrelated and a week
+differs from the seasonal mix far more than 0.2 PSI. The threshold is now calibrated (see the
+2026-12-23 review entry).
 ### 2026-12-20 - Day 5 (agent-layer hardening, part 2)
 Two more reliability gaps in the agent layer, each with a test:
 - **Stale data is flagged, not hidden.** The inference path records the age of the newest

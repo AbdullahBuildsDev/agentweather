@@ -38,7 +38,13 @@ swapped silently; the origin of every value is stored on the row.
 | AQI | Historical Air Quality | - | `us_aqi` |
 
 UV index and precipitation probability come from the Historical Forecast API
-because they can be empty in the ERA5 archive.
+because they are empty in the archive endpoint (checked: 100% null).
+
+The archive and Historical Forecast endpoints are not independent measurements. For
+temperature, humidity, wind and precipitation they returned identical values in checks over
+2024 and 2026 windows (largest difference 0.0). The backup therefore protects against an
+endpoint outage or an empty value, and switching to it does not change the numbers; it is
+still recorded in `<metric>_source` so a switch is visible.
 
 AQI has no silent backup: if the Open-Meteo air-quality model is unavailable, the value is
 left empty and flagged rather than filled from another source. AQICN was evaluated as a
@@ -73,7 +79,7 @@ left empty and flagged - it is never invented, guessed, or filled with wrong dat
 | Data source | pinned source per metric | one fixed backup per metric | NaN, `<metric>_source` = `missing`, row flagged |
 | Imputation | past-only short-gap fill | - | gap stays empty + flagged |
 | Feature store | Hopsworks | local Parquet cache | stop + freshness flag |
-| Models | champion (validation-proven) | naive 24h baseline | baseline + flag, no garbage prediction |
+| Models | champion (family chosen on validation, promoted on the held-out test window) | naive 24h baseline | baseline + flag, no garbage prediction |
 | LLM (agents) | `gpt-oss-120b` | `gpt-oss-20b` | "unavailable"; numbers never invented |
 
 A challenger replaces the champion only if it beats both the champion and the naive
@@ -91,20 +97,27 @@ to re-training.
   (calendar, lags 1h/3h/24h, rolling mean/std, rate of change).
 - **Store** (`store/`): Hopsworks feature groups - raw, training, live, forecasts.
 - **Learn** (`models/`, `pipelines/training_pipeline.py`): build targets by shifting
-  24h; train statistical (SARIMAX/Prophet), classical ML (Ridge/Random Forest) and
-  deep learning (LSTM); evaluate on a time-based split with RMSE, MAE, R² per metric
-  per city; keep the best in the registry only if it beats validation.
+  24h; compare three families on one time-based split with RMSE, MAE, R² per metric per
+  city: classical ML (Ridge/Random Forest, the champions), deep learning (an MLP) and
+  statistical (SARIMAX as a rolling-origin 24h-ahead forecast), the last two as benchmarks.
+  The family is chosen on a validation split and a model enters the registry only if it
+  beats persistence, the climatology and the current champion on the held-out test window,
+  which is stricter than a validation check because the test window never chooses anything.
+  The registry gets a new version only when a champion changes (plus a weekly refresh).
 - **Act** (`agents/`): four LangGraph nodes over one shared state.
   - Forecast - hourly, all six metrics.
   - Alert - fixed hazard rules for public, sensitive groups, outdoor workers.
   - Weather report - news-style summary from forecasts and alerts.
-  - Drift - data drift (PSI/KS) and model drift (rolling error vs validation).
+  - Drift - data drift (PSI against a threshold calibrated on the same season) and model
+    drift (recent forecast error vs the registered error); logs each event, notifies the
+    team and asks for an extra training run when drift is serious.
 
 Every model must beat the naive baseline (value from 24 hours ago).
 
 ## Automation
 
-GitHub Actions: feature pipeline hourly, training daily and on drift. Secrets hold
+GitHub Actions: feature pipeline and agents hourly, training daily and when the drift
+agent asks for it. Secrets hold
 the API keys; they are never committed.
 
 ## Dashboard

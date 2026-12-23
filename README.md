@@ -24,7 +24,7 @@ re-training.
 | 5. Act (4 agents) | `src/agentweather/agents/` |
 | Monitor | `src/agentweather/monitoring/` |
 | Automation | `.github/workflows/` |
-| Dashboard | `dashboard/` |
+| Dashboard | `src/agentweather/dashboard/` (entrypoint `streamlit_app.py`) |
 
 See [`docs/PLAN.md`](docs/PLAN.md) for the action plan and [`docs/PROGRESS.md`](docs/PROGRESS.md)
 for daily progress. The project brief and a plain-language explainer are in [`docs/`](docs/).
@@ -36,11 +36,14 @@ for daily progress. The project brief and a plain-language explainer are in [`do
   empty and flagged. (AQICN was evaluated as a secondary AQI source but is not wired in:
   its readings can be stale, which conflicts with the no-wrong-data policy.)
 - **Feature store & model registry:** Hopsworks (local Parquet buffer as the fallback)
-- **Models:** scikit-learn (classical); statsmodels / Prophet and TensorFlow (LSTM) planned
+- **Models:** three families compared on the same test rows against two naive references.
+  Classical (Ridge, Random Forest) supplies the champions; deep learning (a scikit-learn MLP)
+  and statistical (SARIMAX, a rolling-origin 24h-ahead forecast) are scored as benchmarks.
+  Prophet and an LSTM were not built.
 - **Agents:** LangGraph + Groq (LLM)
 - **Automation:** GitHub Actions
 - **Dashboard:** Streamlit
-- **Explainability:** SHAP (LIME planned)
+- **Explainability:** SHAP on every promoted model (the brief allows SHAP or LIME; LIME is not used)
 
 ## Setup
 
@@ -56,6 +59,7 @@ cp .env.example .env   # then fill in your keys
 python -m agentweather.pipelines.backfill            # build historical training data
 python -m agentweather.pipelines.feature_pipeline    # hourly ingestion + features
 python -m agentweather.pipelines.training_pipeline   # train, evaluate, register best
+python -m agentweather.analysis.eda                  # refresh reports/eda_summary.json
 streamlit run streamlit_app.py                        # dashboard
 ```
 
@@ -64,7 +68,28 @@ streamlit run streamlit_app.py                        # dashboard
 | Job | When |
 |-----|------|
 | Feature / ingestion | every hour |
-| Training | daily, and on drift |
+| Agents (forecast, alerts, report, drift) | every hour, after ingestion |
+| Training | daily, and on request when the drift agent asks for it |
+
+GitHub may delay or skip scheduled runs, so "every hour" is the schedule, not a guarantee.
+
+### What drift does
+
+The drift agent checks data drift (PSI against a threshold calibrated on the same season of
+earlier years) and model drift (the error of the forecasts the champions actually made over
+the last week against the error each was registered with, `MODEL_DRIFT_FACTOR` = 1.5). Each
+drift event is written to the `drift_log` group with the action taken, and the run prints a
+workflow warning for the team. If any champion's error drifted, or three or more metrics of
+one city drifted in distribution, the agent asks for an extra training run by dispatching the
+training workflow. That dispatch is opt-in: it only happens when `RETRAIN_ON_DRIFT=1` and a
+`GITHUB_TOKEN` with `actions: write` are present (the agents workflow sets both), and at most
+once per 24 hours. Anywhere else the outcome is logged as `retrain_recommended`.
+
+### Run logs
+
+LLM calls (prompt, response, latency, status), drift events and failures are kept in the
+feature store (`agent_call_log`, `drift_log`, `failure_log`), so the dashboard can show failures
+across runs.
 
 ## Deliverables
 

@@ -5,8 +5,11 @@ data is ingested), rebuilt into features and targets. For each city and metric t
 is split chronologically into train / validation / test with a purge gap at each boundary.
 The model family is chosen on validation, then refit on train+validation and reported on
 the untouched test window alongside two references (persistence and hour-of-day
-climatology). A challenger is promoted only if it beats persistence and the current
-champion scored on the same test window; the shipped model is then refit on all data. Wind
+climatology). A challenger is promoted only if it beats both references and the current
+champion scored on the same test window. The brief asks for "better on validation"; the test
+window is the stricter check, because it never takes part in choosing the family. The shipped
+model is then refit on all data. The MLP and SARIMAX families are scored on the same rows as
+benchmarks and are not promoted. Wind
 direction is scored with wrap-aware angular error. A metrics table and a written summary
 are generated from the results, so nothing is hand-maintained.
 """
