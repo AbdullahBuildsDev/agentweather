@@ -31,4 +31,4 @@ VALUE_COLUMNS = list(TARGET_METRICS)
 RAW_COLUMNS = ID_COLUMNS + VALUE_COLUMNS + META_COLUMNS
 
 # Circular fields encoded as sin/cos during feature engineering.
-CIRCULAR_FIELDS = ["wind_direction", "hour", "month"]
+CIRCULAR_FIELDS = ["wind_direction", "hour", "day_of_week", "day_of_year", "month"]

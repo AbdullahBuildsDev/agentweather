@@ -161,9 +161,10 @@ ALERT_RULES: list[AlertRule] = [
 ]
 
 # --- Feature groups -----------------------------------------------------------
-# Bump the version when the stored schema changes: v2 adds per-metric <metric>_source
-# provenance columns, so it must not be inserted into the v1 groups.
-FEATURE_GROUP_VERSION = 2
+# Bump the version when the stored schema changes. v2 added per-metric <metric>_source
+# provenance columns; v3 adds the day-of-week / day-of-year features and a raw anomaly_flag,
+# so v3 rows must not be inserted into the older groups (re-seed with the bootstrap job).
+FEATURE_GROUP_VERSION = 3
 FG_RAW = "raw_observations"
 FG_TRAINING = "training_features"
 FG_LIVE = "live_features"

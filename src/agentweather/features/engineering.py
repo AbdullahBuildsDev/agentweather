@@ -1,8 +1,9 @@
 """Feature engineering and target construction.
 
-Calendar fields, lags, rolling statistics and rate of change describe the state at
-each hour. Circular fields (wind direction, hour, month) are encoded as sin/cos so
-the model sees 23:00 next to 00:00 and 359 degrees next to 1. Every feature uses the
+Calendar fields (hour, day of week, day of year, month), lags, rolling statistics and
+rate of change describe the state at each hour. Circular fields (wind direction, hour,
+day of week, day of year, month) are encoded as sin/cos so the model sees 23:00 next to
+00:00 and 359 degrees next to 1. Every feature uses the
 current hour or earlier, so nothing leaks from the future. Targets are each metric
 shifted 24 hours ahead; the newest 24 rows have no target and are forecast-only.
 """
@@ -30,8 +31,12 @@ def add_features(frame: pd.DataFrame) -> pd.DataFrame:
 
     frame["hour"] = ts.dt.hour
     frame["month"] = ts.dt.month
+    frame["day_of_week"] = ts.dt.dayofweek
+    frame["day_of_year"] = ts.dt.dayofyear
     frame["hour_sin"], frame["hour_cos"] = _cyclical(frame["hour"], 24)
     frame["month_sin"], frame["month_cos"] = _cyclical(frame["month"], 12)
+    frame["dow_sin"], frame["dow_cos"] = _cyclical(frame["day_of_week"], 7)
+    frame["doy_sin"], frame["doy_cos"] = _cyclical(frame["day_of_year"], 366)
     frame["wind_dir_sin"], frame["wind_dir_cos"] = _cyclical(frame["wind_direction"], 360)
 
     for metric in [m for m in settings.TARGET_METRICS if m in frame.columns]:

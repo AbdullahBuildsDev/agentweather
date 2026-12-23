@@ -78,3 +78,16 @@ def test_imputed_future_value_is_not_used_as_a_target():
     frame.loc[50, "temperature"] = np.nan   # short gap -> forward-filled (imputed)
     built = build_features(frame)
     assert np.isnan(built["target_temperature"].iloc[26])   # future value (row 50) imputed
+
+
+def test_calendar_features_cover_day_of_week_and_day_of_year():
+    frame = engineering.add_features(_frame(72))
+    # 2024-01-01 is a Monday and the first day of the year.
+    assert frame["day_of_week"].iloc[0] == 0 and frame["day_of_year"].iloc[0] == 1
+    assert frame["day_of_week"].iloc[24] == 1 and frame["day_of_year"].iloc[24] == 2
+    for col in ("dow_sin", "dow_cos", "doy_sin", "doy_cos"):
+        assert frame[col].between(-1, 1).all()
+    # Sunday and Monday sit next to each other on the circle.
+    sunday = engineering._cyclical(pd.Series([6]), 7)
+    monday = engineering._cyclical(pd.Series([0]), 7)
+    assert np.hypot(sunday[0][0] - monday[0][0], sunday[1][0] - monday[1][0]) < 1.0
