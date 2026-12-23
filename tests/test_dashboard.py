@@ -91,3 +91,27 @@ def test_snapshot_round_trips_through_a_file(tmp_path):
 
 def test_load_snapshot_returns_none_when_missing(tmp_path):
     assert snapshot.load_snapshot(tmp_path / "nope.json") is None
+
+
+def test_log_tables_are_tidy_and_tolerate_empty_input():
+    failures = pd.DataFrame({"timestamp": ["2026-12-20T05:00:00+00:00"], "city": ["system"],
+                             "component": ["llm"], "message": ["boom"]})
+    assert list(charts.failures_table(failures).columns) == ["time (UTC)", "component", "city", "message"]
+    assert charts.failures_table(failures).loc[0, "time (UTC)"] == "2026-12-20 05:00"
+    calls = pd.DataFrame({"timestamp": ["2026-12-20T05:00:00+00:00"], "agent": ["report"],
+                          "model": ["m"], "status": ["ok"], "latency_ms": [123.4], "error": [None]})
+    assert charts.calls_table(calls).loc[0, "latency (ms)"] == 123.0
+    events = pd.DataFrame({"timestamp": ["2026-12-20T05:00:00+00:00"], "city": ["lahore"],
+                           "metric": ["aqi"], "drift_type": ["data"], "score": [9.1234],
+                           "threshold": [3.0], "action": ["team_alerted"]})
+    assert charts.drift_events_table(events).loc[0, "score"] == 9.123
+    for builder in (charts.failures_table, charts.calls_table, charts.drift_events_table):
+        assert builder(pd.DataFrame()).empty and builder(None).empty
+
+
+def test_model_drift_table_flattens_the_ledger_section():
+    section = {"lahore": {"aqi": {"recent_rmse": 40.0, "expected_rmse": 20.0, "ratio": 2.0,
+                                  "threshold": 1.5, "n": 48, "status": "drift"}}}
+    table = charts.model_drift_table(section)
+    assert table.loc[0, ["city", "metric", "ratio", "status"]].tolist() == ["Lahore", "aqi", 2.0, "drift"]
+    assert charts.model_drift_table({}).empty

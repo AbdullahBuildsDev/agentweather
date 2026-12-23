@@ -106,6 +106,27 @@ def _eda_summary() -> dict:
         return {}
 
 
+@st.cache_data(ttl=300)
+def _stored_logs() -> dict[str, pd.DataFrame]:
+    """The persisted agent-call, drift and failure logs, newest first (empty when none)."""
+    try:
+        from agentweather.monitoring import logging as run_log
+        from agentweather.store.feature_store import FeatureStore
+        store = FeatureStore()
+        return {name: run_log.read_log(name, store=store, limit=200) for name in run_log.GROUPS}
+    except Exception:  # noqa: BLE001 - a log view must never take the page down
+        return {}
+
+
+def _log_frame(ledger: dict, name: str) -> pd.DataFrame:
+    """A log group: the store's rows, else the newest rows the agent run attached to the ledger."""
+    frame = _stored_logs().get(name)
+    if frame is not None and not frame.empty:
+        return frame
+    rows = (ledger.get("logs") or {}).get(name) or []
+    return pd.DataFrame(rows)
+
+
 def _label(metric: str) -> str:
     return metric.replace("_", " ").title().replace("Aqi", "AQI").replace("Uv", "UV")
 
@@ -326,6 +347,10 @@ def main() -> None:
             st.info("No SHAP importance available for this city and metric.")
 
     with tab_drift:
+        notice = ledger.get("drift_notice")
+        if notice:
+            st.warning(notice)
+        st.subheader("Data drift")
         table = charts.drift_table(ledger.get("drift", {}))
         if table.empty:
             st.info("No drift results (needs raw history in the store).")
@@ -334,19 +359,49 @@ def main() -> None:
                 lambda s: f"color:{charts.drift_status_color(s)};font-weight:600",
                 subset=["status"])
             st.dataframe(styled, use_container_width=True, hide_index=True)
-            st.caption("PSI compares the last week against the same season in earlier years; "
-                       "'insufficient_data' means it cannot tell, not that there is no drift.")
+            st.caption("PSI compares the last week against the same season in earlier years. "
+                       "The limit is calibrated on that history, so an ordinary week is not "
+                       "drift; 'insufficient_data' means it cannot tell, not that there is no drift.")
+        st.subheader("Model drift")
+        model_table = charts.model_drift_table(ledger.get("model_drift", {}))
+        if model_table.empty:
+            st.info("No champion forecasts to check yet.")
+        else:
+            st.dataframe(model_table, use_container_width=True, hide_index=True)
+            st.caption("Recent forecast error against the error each champion was registered "
+                       "with; drift is a ratio above the limit.")
+        st.subheader("Drift events (all runs)")
+        events = charts.drift_events_table(_log_frame(ledger, settings.FG_DRIFT_LOG))
+        if events.empty:
+            st.success("No drift events recorded.")
+        else:
+            st.dataframe(events, use_container_width=True, hide_index=True)
 
     with tab_health:
         errors = ledger.get("errors", [])
-        c1, c2 = st.columns(2)
+        failures = charts.failures_table(_log_frame(ledger, settings.FG_FAILURE_LOG))
+        calls = charts.calls_table(_log_frame(ledger, settings.FG_AGENT_CALLS))
+        c1, c2, c3 = st.columns(3)
         c1.metric("Cities forecast", len(forecasts))
         c2.metric("Issues this run", len(errors))
+        c3.metric("Failures logged (all runs)", len(failures))
         if errors:
             for err in errors:
                 st.write(f"- {err}")
         else:
             st.success("No issues recorded this run.")
+        st.subheader("Failed agent calls and steps (all runs)")
+        if failures.empty:
+            st.success("No failures recorded.")
+        else:
+            st.dataframe(failures, use_container_width=True, hide_index=True)
+        st.subheader("Recent LLM calls")
+        if calls.empty:
+            st.info("No LLM calls recorded yet.")
+        else:
+            ok = float((calls["status"] == "ok").mean())
+            st.caption(f"{len(calls)} recent call(s); {ok:.0%} returned usable text.")
+            st.dataframe(calls, use_container_width=True, hide_index=True)
 
     st.divider()
     st.caption("Demo project, not an official forecast. Weather and air-quality data from "

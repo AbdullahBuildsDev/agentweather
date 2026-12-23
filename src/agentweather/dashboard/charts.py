@@ -265,3 +265,52 @@ def eda_correlation_figure(summary: dict, city_key: str) -> go.Figure | None:
                                texttemplate="%{text:.2f}", showscale=True))
     fig.update_yaxes(autorange="reversed", showgrid=False)
     return _base_layout(fig, height=460)
+
+
+# --- stored logs ----------------------------------------------------------------
+
+def _stamp(frame: pd.DataFrame) -> pd.Series:
+    return pd.to_datetime(frame["timestamp"], utc=True).dt.strftime("%Y-%m-%d %H:%M")
+
+
+def failures_table(frame: pd.DataFrame) -> pd.DataFrame:
+    """Failed LLM calls and agent steps, newest first, from the persisted failure log."""
+    if frame is None or frame.empty:
+        return pd.DataFrame()
+    out = pd.DataFrame({"time (UTC)": _stamp(frame), "component": frame["component"],
+                        "city": frame["city"], "message": frame["message"]})
+    return out.reset_index(drop=True)
+
+
+def calls_table(frame: pd.DataFrame) -> pd.DataFrame:
+    """LLM calls with status and latency, from the persisted agent-call log."""
+    if frame is None or frame.empty:
+        return pd.DataFrame()
+    out = pd.DataFrame({"time (UTC)": _stamp(frame), "agent": frame["agent"],
+                        "model": frame["model"], "status": frame["status"],
+                        "latency (ms)": frame["latency_ms"].round(0),
+                        "note": frame["error"].fillna("")})
+    return out.reset_index(drop=True)
+
+
+def drift_events_table(frame: pd.DataFrame) -> pd.DataFrame:
+    """Drift events with the action taken, from the persisted drift log."""
+    if frame is None or frame.empty:
+        return pd.DataFrame()
+    out = pd.DataFrame({"time (UTC)": _stamp(frame), "city": frame["city"],
+                        "metric": frame["metric"], "type": frame["drift_type"],
+                        "score": frame["score"].round(3), "threshold": frame["threshold"].round(3),
+                        "action": frame["action"]})
+    return out.reset_index(drop=True)
+
+
+def model_drift_table(model_drift: dict) -> pd.DataFrame:
+    """Recent forecast error against the champion's registered error, per city and metric."""
+    rows = []
+    for city_key, metrics in (model_drift or {}).items():
+        for metric, r in metrics.items():
+            rows.append({"city": _city_name(city_key), "metric": metric,
+                         "recent RMSE": r.get("recent_rmse"), "expected RMSE": r.get("expected_rmse"),
+                         "ratio": r.get("ratio"), "limit": r.get("threshold"),
+                         "pairs": r.get("n"), "status": r.get("status")})
+    return pd.DataFrame(rows)
