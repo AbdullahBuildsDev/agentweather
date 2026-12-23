@@ -6,13 +6,16 @@ fully-formed rows. The warm-up matters: lag and rolling features need history, s
 oldest rows of a short window would have empty `lag24`/`roll24`. Publishing those would
 overwrite complete rows already stored (upsert keeps the last write), silently degrading
 history - so they are dropped. Writes go to the local buffer always and to Hopsworks when
-reachable.
+reachable, one insert per group for all cities together because each cloud insert is slow.
 """
 
 from __future__ import annotations
 
 import logging
 import sys
+import time
+
+import pandas as pd
 
 from agentweather.config import settings
 from agentweather.data.fetch import fetch_city_recent
@@ -27,6 +30,25 @@ RECENT_HOURS = 48
 WARMUP_HOURS = max(max(engineering.LAGS), max(engineering.ROLLING_WINDOWS))
 
 
+def _write(store: FeatureStore, group: str, frames: list[pd.DataFrame], description: str,
+           summary: dict) -> None:
+    """Write every city's rows to one group in a single insert, and note how long it took.
+
+    A cloud insert is the slow part of this job (minutes, not seconds), so each group gets
+    one insert for all cities instead of one per city.
+    """
+    if not frames:
+        return
+    started = time.perf_counter()
+    try:
+        store.write(group, pd.concat(frames, ignore_index=True), description)
+    except Exception as exc:  # noqa: BLE001 - say which group could not be stored
+        log.error("could not write '%s' (%s)", group, exc)
+        summary["failed_writes"].append(group)
+        return
+    summary["write_seconds"][group] = round(time.perf_counter() - started, 1)
+
+
 def run(hours: int = RECENT_HOURS) -> dict:
     store = FeatureStore()
     summary: dict = {
@@ -34,23 +56,28 @@ def run(hours: int = RECENT_HOURS) -> dict:
         "cloud_expected": store.cloud_expected,
         "cities": {},
         "failed_cities": [],
+        "failed_writes": [],
+        "write_seconds": {},
     }
-
+    raws: list[pd.DataFrame] = []
+    lives: list[pd.DataFrame] = []
     for city in settings.CITIES.values():
         try:
             raw = fetch_city_recent(city, hours + WARMUP_HOURS)
             if raw.empty:
                 raise ValueError("no recent data returned")
-            store.write(settings.FG_RAW, raw, "Raw hourly observations")
-
             features = build_features(raw, with_targets=False)
             live = features.iloc[WARMUP_HOURS:].tail(hours)
-            store.write(settings.FG_LIVE, live, "Live engineered features")
-            summary["cities"][city.key] = len(live)
         except Exception as exc:  # noqa: BLE001 - isolate one city's failure from the rest
             log.warning("ingestion failed for %s (%s); other cities continue", city.key, exc)
             summary["failed_cities"].append(city.key)
+            continue
+        raws.append(raw)
+        lives.append(live)
+        summary["cities"][city.key] = len(live)
 
+    _write(store, settings.FG_RAW, raws, "Raw hourly observations", summary)
+    _write(store, settings.FG_LIVE, lives, "Live engineered features", summary)
     summary["cloud_write_failed"] = store.cloud_write_failed
     return summary
 
@@ -62,7 +89,12 @@ def main() -> None:
     for city, count in summary["cities"].items():
         print(f"  {city}: {count} live feature rows")
 
+    for group, seconds in summary["write_seconds"].items():
+        print(f"  wrote '{group}' in {seconds}s")
+
     problems = []
+    if summary["failed_writes"]:
+        problems.append(f"could not store: {', '.join(summary['failed_writes'])}")
     if summary["failed_cities"]:
         problems.append(f"ingestion failed for: {', '.join(summary['failed_cities'])}")
     # On a scheduled runner the local buffer is ephemeral: if the cloud was expected but the
