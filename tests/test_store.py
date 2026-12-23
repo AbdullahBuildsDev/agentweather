@@ -154,7 +154,8 @@ def test_conform_casts_to_the_cloud_group_types():
             self.name, self.type = name, type_
 
     class G:
-        features = [F("day_of_week", "double"), F("n", "bigint"), F("t", "double")]
+        def __init__(self):
+            self.features = [F("day_of_week", "double"), F("n", "bigint"), F("t", "double")]
 
     frame = pd.DataFrame({"day_of_week": [1, 2], "n": [1.0, 2.0], "t": [0.5, 0.7]})
     out = FeatureStore._conform(G(), frame)
