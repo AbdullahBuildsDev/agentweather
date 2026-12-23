@@ -1,8 +1,6 @@
 name: Agents (hourly forecast)
 
 on:
-  schedule:
-    - cron: "20 * * * *"   # each hour, after the feature pipeline has ingested
   workflow_dispatch: {}
 
 permissions:

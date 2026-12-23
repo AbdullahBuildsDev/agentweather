@@ -52,3 +52,9 @@ def test_the_buffer_artifact_name_carries_the_feature_group_version():
     from agentweather.config import settings
     text = (WORKFLOWS / "hourly.yml").read_text()
     assert text.count(f"feature-buffer-v{settings.FEATURE_GROUP_VERSION}") == 2
+
+
+def test_only_the_hourly_workflow_is_scheduled_for_ingestion_and_agents():
+    assert "schedule" in _load("hourly.yml")["triggers"]
+    for name in ("feature_pipeline.yml", "agents.yml"):
+        assert "schedule" not in _load(name)["triggers"]

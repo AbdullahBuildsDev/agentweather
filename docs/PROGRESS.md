@@ -537,3 +537,14 @@ value can propagate.
   succeeded and ingested 48 recent hours per city to Hopsworks + local. **Live collection
   is now self-running on the hourly schedule** - real history will accumulate on its own.
 - Next: the agent layer, then the dashboard and final report.
+
+## Hourly pipeline in one workflow
+- `hourly.yml` ingests, then runs the agents, in one job; the two older workflows are now
+  manual-only so nothing runs twice. The repository is public, so Actions minutes are free.
+- A first v3 run failed on a type mismatch: an older restored buffer lacked the new columns,
+  the merge turned `day_of_week` and `day_of_year` into floats, and the cloud group recorded
+  them as double. The local merge now keeps integer columns, inserts are cast to the cloud
+  group's declared types, and the buffer artifact is named by feature group version.
+- Verified on Actions: a dispatched run ingested both groups and ran the agents cleanly.
+- GitHub's cron fires about every five to six hours, not hourly, so an external scheduler
+  that dispatches the workflow is the way to get a true hourly cadence.

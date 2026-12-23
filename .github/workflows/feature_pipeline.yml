@@ -1,8 +1,6 @@
 name: Feature pipeline (hourly)
 
 on:
-  schedule:
-    - cron: "0 * * * *"   # every hour
   workflow_dispatch: {}
 
 permissions:

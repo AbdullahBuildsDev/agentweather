@@ -64,14 +64,21 @@ streamlit run streamlit_app.py                        # dashboard
 ```
 
 ## Schedules (GitHub Actions)
-
 | Job | When |
 |-----|------|
-| Feature / ingestion | every hour |
-| Agents (forecast, alerts, report, drift) | every hour, after ingestion |
+| Hourly pipeline (ingest, then agents) | every hour, `hourly.yml` |
 | Training | daily, and on request when the drift agent asks for it |
 
-GitHub may delay or skip scheduled runs, so "every hour" is the schedule, not a guarantee.
+`feature_pipeline.yml` and `agents.yml` are manual-only copies of the two halves.
+
+GitHub's own cron is best effort and in practice fires every few hours, so `hourly.yml` is
+also triggered from outside. Any scheduler that can send an HTTP request works (for example
+cron-job.org): `POST https://api.github.com/repos/AbdullahBuildsDev/agentweather/actions/workflows/hourly.yml/dispatches`
+with headers `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`,
+`X-GitHub-Api-Version: 2022-11-28` and body `{"ref":"main"}`, at minute 5 of every hour. A
+success response is 204. Use a fine-grained token limited to this repository with the
+Actions read and write permission. Runs share one concurrency group, so a scheduled and an
+external trigger in the same hour do not overlap.
 
 ### What drift does
 

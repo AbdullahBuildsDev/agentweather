@@ -5,6 +5,8 @@ name: Hourly pipeline (ingest, then agents)
 # one dispatch (from the schedule below or from an external scheduler) does everything, the
 # agents never run ahead of the ingestion, and the dependencies are installed once.
 on:
+  schedule:
+    - cron: "5 * * * *"   # fallback; an external scheduler dispatches this workflow too
   workflow_dispatch: {}
 
 permissions:
