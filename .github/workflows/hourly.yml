@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write     # publish the dashboard snapshot to its own branch
+  issues: write       # open, update and close the drift issue
   actions: write      # read the previous run's buffer artifact; let the drift agent start training
 
 concurrency:
@@ -44,6 +45,14 @@ jobs:
           PYTHONPATH: src
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
           HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
+      - name: Fetch the last published snapshot (for the report schedule)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p previous
+          gh api "repos/${{ github.repository }}/contents/forecast_snapshot.json?ref=snapshot" \
+            -H "Accept: application/vnd.github.raw" > previous/forecast_snapshot.json || rm -f previous/forecast_snapshot.json
       # Runs even when ingestion failed: the agents then forecast from the latest stored data
       # and flag it as stale, and the job still ends red because the ingest step failed.
       - name: Run the agent graph
@@ -58,6 +67,8 @@ jobs:
           RETRAIN_ON_DRIFT: "1"
           GITHUB_TOKEN: ${{ github.token }}
           SNAPSHOT_OUT: snapshot_out/forecast_snapshot.json
+          REPORT_STATE: previous/forecast_snapshot.json
+          TEAM_ISSUES: "1"
       # The deployed dashboard reads this file. It lives on a branch of its own, replaced by one
       # commit each hour, so the main history stays free of hourly data.
       - name: Publish the dashboard snapshot

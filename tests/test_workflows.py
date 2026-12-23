@@ -74,3 +74,20 @@ def test_the_deploy_requirements_stay_slim():
     for heavy in ("hopsworks", "scikit-learn", "langgraph", "groq", "shap", "statsmodels"):
         assert heavy not in text
     assert "streamlit" in text and "plotly" in text
+
+
+def test_the_hourly_workflow_can_manage_the_drift_issue_and_reuse_the_report():
+    assert _load("hourly.yml")["permissions"]["issues"] == "write"
+    env = {k: v for s in _steps("hourly.yml") for k, v in (s.get("env") or {}).items()}
+    assert env.get("TEAM_ISSUES") == "1" and "REPORT_STATE" in env
+
+
+def test_training_publishes_its_reports_to_the_branch_the_dashboard_reads():
+    from agentweather.config import settings
+    assert _load("training_pipeline.yml")["permissions"]["contents"] == "write"
+    publish = next(s for s in _steps("training_pipeline.yml") if "Publish" in s.get("name", ""))
+    assert "model-reports" in publish["run"] and settings.REPORTS_URL.endswith("/model-reports/")
+
+
+def test_the_manual_ingestion_workflow_uses_the_versioned_buffer_name():
+    assert "feature-buffer-v3" in (WORKFLOWS / "feature_pipeline.yml").read_text()

@@ -80,6 +80,10 @@ success response is 204. Use a fine-grained token limited to this repository wit
 Actions read and write permission. Runs share one concurrency group, so a scheduled and an
 external trigger in the same hour do not overlap.
 
+The weather report is written once a day, or sooner when an alert appears that the current
+report does not cover; the hourly runs in between reuse it. The daily training run publishes
+its metrics and SHAP files to the `model-reports` branch, which the dashboard reads.
+
 ### What drift does
 
 The drift agent checks data drift (PSI against a threshold calibrated on the same season of
@@ -91,6 +95,10 @@ one city drifted in distribution, the agent asks for an extra training run by di
 training workflow. That dispatch is opt-in: it only happens when `RETRAIN_ON_DRIFT=1` and a
 `GITHUB_TOKEN` with `actions: write` are present (the agents workflow sets both), and at most
 once per 24 hours. Anywhere else the outcome is logged as `retrain_recommended`.
+
+When drift is found, the hourly run also opens one GitHub issue titled "Drift detected",
+refreshes it while the drift lasts and closes it when it clears (`TEAM_ISSUES=1`, needs the
+`issues: write` permission the workflow already has).
 
 ### Run logs
 

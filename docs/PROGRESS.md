@@ -558,3 +558,15 @@ value can propagate.
 - Replaced the deprecated `use_container_width` with `width="stretch"`.
 - Checked on Python 3.11 with only the slim requirements installed: the dashboard test
   files pass and the app renders with a history snapshot.
+
+## Closing gaps against the brief
+- The weather report agent now follows the brief: one report a day, or a new one when an alert
+  appears that the current report does not cover. Runs in between reuse the last report, which
+  the previous snapshot carries along with when it was written. A report that fell back to the
+  template is retried on the next run.
+- "Alert the team" now opens, refreshes and closes a single GitHub issue, besides the
+  workflow warning.
+- The daily training run publishes `model_metrics` and `feature_importance` to the
+  `model-reports` branch and the dashboard reads them there, so the explainability tab
+  follows the current champions. The committed files stay as the fallback.
+- The manual ingestion workflow uses the same versioned buffer name as the hourly one.

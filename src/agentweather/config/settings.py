@@ -267,6 +267,11 @@ REGISTRY_PATH = MODELS_DIR / "registry.json"
 SNAPSHOT_URL = ("https://raw.githubusercontent.com/AbdullahBuildsDev/agentweather/"
                 "snapshot/forecast_snapshot.json")
 SNAPSHOT_HISTORY_DAYS = 7
+# The daily training run publishes its metrics and SHAP files to this branch, so the deployed
+# dashboard always shows the current champions. REPORTS_URL overrides the base address.
+REPORTS_URL = "https://raw.githubusercontent.com/AbdullahBuildsDev/agentweather/model-reports/"
+# A written report is reused until it is this old, or until an alert it did not cover appears.
+REPORT_REFRESH_HOURS = 24
 
 # --- Feature store ------------------------------------------------------------
 # Local Parquet buffer: written on every run, and the fallback when Hopsworks is

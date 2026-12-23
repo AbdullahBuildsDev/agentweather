@@ -22,6 +22,7 @@ from agentweather.agents.state import ForecastLedger, new_ledger
 from agentweather.config import settings
 from agentweather.dashboard import snapshot
 from agentweather.monitoring import logging as run_log
+from agentweather.monitoring import notify
 from agentweather.store import model_store
 from agentweather.store.feature_store import FeatureStore
 
@@ -63,6 +64,8 @@ def main() -> None:
     # Tell the team: a workflow warning shows on the run page and in its notifications.
     if ledger.get("drift_notice"):
         print(f"::warning title=Drift detected::{ledger['drift_notice']}")
+    if notify.enabled():
+        print(f"team issue: {notify.sync_issue(ledger.get('drift_notice', ''))}")
 
     # Persist the run's logs before anything can end the run: a run that produced no forecast
     # is exactly the one whose failures must be kept.

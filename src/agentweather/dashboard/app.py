@@ -84,8 +84,12 @@ def _champion_model(metrics: pd.DataFrame, city_key: str, metric: str) -> str | 
 
 @st.cache_data(ttl=900)
 def _report_csv(name: str) -> pd.DataFrame:
-    path = settings.REPORTS_DIR / name
-    return pd.read_csv(path) if path.exists() else pd.DataFrame()
+    """A model report: the published copy from the daily run, else the committed file."""
+    base = os.getenv("REPORTS_URL", settings.REPORTS_URL)
+    frame = snapshot.load_csv(base + name) if base else None
+    if frame is None:
+        frame = snapshot.load_csv(settings.REPORTS_DIR / name)
+    return frame if frame is not None else pd.DataFrame()
 
 
 def _history(ledger: dict) -> pd.DataFrame:
@@ -312,6 +316,11 @@ def main() -> None:
         _alerts_panel(ledger.get("alerts", []), city_key, forecast)
         st.subheader("Outlook")
         st.write(ledger.get("reports", {}).get(city_key) or "No report produced.")
+        written = (ledger.get("report_meta") or {}).get(city_key, {}).get("written_at")
+        if written:
+            st.caption("Report written "
+                       f"{pd.to_datetime(written, utc=True).tz_convert(PKT).strftime('%d %b %H:%M')}"
+                       " PKT. A new one is written daily, or sooner when a new alert appears.")
 
     with tab_eda:
         _eda_tab(city_key)

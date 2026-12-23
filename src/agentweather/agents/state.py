@@ -16,6 +16,7 @@ class ForecastLedger(TypedDict, total=False):
     forecasts: dict            # city_key -> inference.forecast_city() result
     alerts: list[dict]         # triggered hazard alerts across all cities
     reports: dict              # city_key -> news-style report text
+    report_meta: dict          # city_key -> when the report was written and which alerts it covers
     drift: dict                # city_key -> data-drift status per metric
     model_drift: dict          # city_key -> recent vs registered champion error per metric
     drift_actions: list[dict]  # drift events with the action taken (alert, retrain request)
@@ -30,6 +31,7 @@ def new_ledger(as_of: str | None = None) -> ForecastLedger:
         "forecasts": {},
         "alerts": [],
         "reports": {},
+        "report_meta": {},
         "drift": {},
         "model_drift": {},
         "drift_actions": [],

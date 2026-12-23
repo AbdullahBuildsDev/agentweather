@@ -8,6 +8,7 @@ stale or low-skill value stays labelled.
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 from datetime import UTC, datetime
@@ -58,6 +59,18 @@ def load_snapshot(source: str | Path) -> dict | None:
         return json.loads(text)
     except json.JSONDecodeError as exc:
         log.warning("snapshot at %s is not valid JSON (%s)", source, exc)
+        return None
+
+
+def load_csv(source: str | Path) -> pd.DataFrame | None:
+    """Load a CSV from a URL or a file path; None if it cannot be read."""
+    text = _fetch(source)
+    if text is None:
+        return None
+    try:
+        return pd.read_csv(io.StringIO(text))
+    except (pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+        log.warning("%s is not a readable CSV (%s)", source, exc)
         return None
 
 

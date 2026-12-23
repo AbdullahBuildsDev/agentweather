@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _run(monkeypatch) -> AppTest:
     monkeypatch.chdir(ROOT)                       # the app reads ./reports
+    monkeypatch.setenv("REPORTS_URL", "")
     monkeypatch.setenv("SNAPSHOT_URL", "")      # no network: use the committed snapshot
     st.cache_data.clear()
     return AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=90).run()

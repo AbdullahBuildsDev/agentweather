@@ -7,11 +7,14 @@ report from the same numbers, so a report is always produced and always factual.
 
 from __future__ import annotations
 
+import os
 import re
+from datetime import UTC, datetime
 
 from agentweather.agents import llm
 from agentweather.agents.state import ForecastLedger
 from agentweather.config import settings
+from agentweather.dashboard import snapshot
 
 _UNITS = settings.METRIC_UNITS
 
@@ -147,26 +150,62 @@ def _template(city_name: str, forecast: dict, alerts: list[dict]) -> str:
     return " ".join(parts)
 
 
+def _alert_keys(alerts: list[dict]) -> list[str]:
+    return sorted({f"{a.get('metric')}:{a.get('severity')}" for a in alerts})
+
+
+def _previous() -> dict:
+    """The last published snapshot, when ``REPORT_STATE`` names one (the hourly workflow)."""
+    source = os.getenv("REPORT_STATE")
+    return (snapshot.load_snapshot(source) if source else None) or {}
+
+
+def _reusable(prior: dict, city_key: str, keys: list[str]) -> bool:
+    """True while the earlier report is under a day old and covers every current alert."""
+    text = (prior.get("reports") or {}).get(city_key)
+    meta = (prior.get("report_meta") or {}).get(city_key) or {}
+    try:
+        written = datetime.fromisoformat(meta["written_at"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    age_hours = (datetime.now(UTC) - written).total_seconds() / 3600
+    # A template stands in for an LLM that failed; try the LLM again on the next run.
+    return bool(text) and meta.get("source") == "llm" and 0 <= age_hours < settings.REPORT_REFRESH_HOURS \
+        and set(keys) <= set(meta.get("alert_keys", []))
+
+
 def report_node(state: ForecastLedger) -> dict:
+    """One report per city, written daily or when a new alert appears, otherwise reused."""
     reports: dict[str, str] = {}
+    meta: dict[str, dict] = {}
     errors = list(state.get("errors", []))
     all_alerts = state.get("alerts", [])
+    prior = _previous()
     for city_key, forecast in state.get("forecasts", {}).items():
         city_name = settings.CITIES[city_key].name if city_key in settings.CITIES else city_key
         alerts = [a for a in all_alerts if a.get("city") == city_key]
+        keys = _alert_keys(alerts)
+        if _reusable(prior, city_key, keys):
+            reports[city_key] = prior["reports"][city_key]
+            meta[city_key] = prior["report_meta"][city_key]
+            continue
+        source = "llm"
         try:
             facts = _facts(city_name, forecast, alerts)
             text = llm.complete(facts, system=_SYSTEM, city=city_key)
             if text is None:
                 errors.append(f"report: LLM unavailable for {city_key}; used template")
-                text = _template(city_name, forecast, alerts)
+                text, source = _template(city_name, forecast, alerts), "template"
             elif (reason := unfaithful_reason(text, forecast, alerts)) is not None:
                 # The LLM changed, dropped or added a number: never ship an unfaithful report.
                 errors.append(f"report: LLM output rejected for {city_key} ({reason}); "
                               "used template")
-                text = _template(city_name, forecast, alerts)
+                text, source = _template(city_name, forecast, alerts), "template"
         except Exception as exc:  # noqa: BLE001 - a report must never abort the graph
             errors.append(f"report: {city_key} failed ({exc})")
-            text = _template(city_name, forecast, alerts)
+            text, source = _template(city_name, forecast, alerts), "template"
         reports[city_key] = text
-    return {"reports": reports, "errors": errors}
+        meta[city_key] = {"written_at": datetime.now(UTC).isoformat(),
+                          "as_of": forecast.get("as_of"), "alert_keys": keys,
+                          "source": source}
+    return {"reports": reports, "report_meta": meta, "errors": errors}

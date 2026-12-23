@@ -6,7 +6,7 @@ on:
   workflow_dispatch: {}    # also runnable on demand
 
 permissions:
-  contents: read
+  contents: write     # publish the metrics and SHAP files to their own branch
 
 concurrency:
   group: training-pipeline
@@ -29,6 +29,22 @@ jobs:
           PYTHONPATH: src
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
           HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
+      # The dashboard reads these from a branch of their own, replaced by one commit per run.
+      - name: Publish the metrics and SHAP files
+        if: ${{ success() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir model_reports
+          cp reports/model_metrics.csv reports/model_metrics.md model_reports/
+          cp reports/feature_importance.csv reports/feature_importance.md model_reports/
+          cd model_reports
+          git init -q -b model-reports
+          git config user.name AbdullahBuildsDev
+          git config user.email theabdullah.awan11@gmail.com
+          git add .
+          git commit -q -m "Publish model reports"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" model-reports
       - name: Upload champion models and metrics
         if: always()
         uses: actions/upload-artifact@v4
