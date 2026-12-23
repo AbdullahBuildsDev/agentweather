@@ -37,16 +37,28 @@ def _shown(value: float) -> float:
     return round(value, 1)
 
 
-def _required_numbers(forecast: dict) -> list[float]:
-    """Every available forecast value, as shown to the LLM; each must appear in the report."""
+# A report must state these when they are available. Other values may be left out: a report
+# that omits the wind bearing is thin, not wrong, and rejecting it only wastes the call.
+HEADLINE_METRICS = ("aqi", "temperature")
+
+
+def _all_numbers(forecast: dict) -> list[float]:
+    """Every available forecast value, as shown to the LLM."""
     return [_shown(r["value"]) for r in forecast.get("metrics", {}).values()
             if r.get("value") is not None]
+
+
+def _required_numbers(forecast: dict) -> list[float]:
+    """The headline values, which the report has to contain."""
+    metrics = forecast.get("metrics", {})
+    return [_shown(metrics[m]["value"]) for m in HEADLINE_METRICS
+            if metrics.get(m, {}).get("value") is not None]
 
 
 def _allowed_numbers(forecast: dict, alerts: list[dict]) -> list[float]:
     """Numbers a faithful report may contain: the forecast values and the few figures
     that were part of the facts (horizon, data age, a wind bearing in an alert)."""
-    allowed = _required_numbers(forecast)
+    allowed = _all_numbers(forecast)
     allowed.append(float(forecast.get("horizon_hours", 24)))
     if forecast.get("stale") and forecast.get("data_age_hours") is not None:
         allowed.append(float(forecast["data_age_hours"]))
@@ -58,8 +70,9 @@ def _allowed_numbers(forecast: dict, alerts: list[dict]) -> list[float]:
 def unfaithful_reason(text: str, forecast: dict, alerts: list[dict]) -> str | None:
     """Why ``text`` is not a faithful rendering of the facts, or None if it is.
 
-    Numbers are compared exactly, not as substrings: every forecast value must appear, and a
+    Numbers are compared exactly, not as substrings: the headline values must appear, and a
     number that was not in the facts (a different value, an extra claim, a range) is rejected.
+    Leaving a minor value out is allowed; stating a wrong or invented one is not.
     """
     found = _numbers(text)
     allowed = _allowed_numbers(forecast, alerts)

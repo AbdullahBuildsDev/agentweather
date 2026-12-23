@@ -366,12 +366,21 @@ def test_invented_numbers_and_ranges_are_rejected():
     assert report_agent.unfaithful_reason(base, fc, []) is None
 
 
-def test_a_rounded_or_dropped_value_is_rejected():
+def test_a_rounded_value_or_a_dropped_headline_value_is_rejected():
     fc = _facts_forecast()
     assert "unexpected number 9" == report_agent.unfaithful_reason(
         "AQI 163, temperature 9, humidity 62, winds 4.5.", fc, [])
-    assert "missing value 62" == report_agent.unfaithful_reason(
-        "AQI 163, temperature 9.3, winds 4.5.", fc, [])
+    assert "missing value 9.3" == report_agent.unfaithful_reason(
+        "AQI 163, humidity 62, winds 4.5.", fc, [])
+    assert "missing value 163" == report_agent.unfaithful_reason(
+        "Temperature 9.3, humidity 62, winds 4.5.", fc, [])
+
+
+def test_a_minor_value_may_be_left_out_but_a_wrong_one_may_not():
+    fc = _facts_forecast()
+    thin = "Light winds and damp air; AQI 163 and a temperature of 9.3 C."
+    assert report_agent.unfaithful_reason(thin, fc, []) is None          # humidity and wind omitted
+    assert report_agent.unfaithful_reason(thin + " Humidity near 70.", fc, [])   # 70 is not 62
 
 
 def test_horizon_stale_age_and_wind_bearing_are_allowed_numbers():
