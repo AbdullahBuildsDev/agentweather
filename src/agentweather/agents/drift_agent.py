@@ -2,9 +2,10 @@
 
 Uses the PSI check in ``monitoring.drift``: the last week of raw observations is the current
 window, and the reference is older history from the *same season* (the current window's
-months and the month on either side, across all earlier years). A same-season reference
-keeps ordinary weather seasonality from registering as drift. Results are honest - a metric
-with too little data is reported as ``insufficient_data`` rather than a false "no drift".
+months and the month on either side, across all earlier years). The drift threshold is
+calibrated on that reference (see ``monitoring.drift``), so an ordinary week does not count
+as drift. A metric with too little data is reported as ``insufficient_data`` rather than a
+false "no drift".
 """
 
 from __future__ import annotations

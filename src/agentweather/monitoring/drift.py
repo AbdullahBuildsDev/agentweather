@@ -1,9 +1,17 @@
 """Data-drift detection with the Population Stability Index (PSI).
 
 PSI compares a reference distribution (older history) with a current one (recent data)
-across quantile bins; a value above ``settings.PSI_THRESHOLD`` means the distribution has
-shifted enough to warrant attention. The check reports ``insufficient_data`` rather than a
-false "no drift" when there is too little to compare.
+across quantile bins. A single fixed cut-off such as 0.2 does not suit hourly weather: one
+week of readings is strongly autocorrelated, so a perfectly ordinary week differs from the
+long-run mix and scores far above 0.2. Replaying real history with a fixed 0.2 flagged
+roughly nine ordinary weeks in ten for temperature and AQI.
+
+The check is therefore calibrated against the reference itself. Cutting the reference into
+windows of the same length as the current one gives the PSI an ordinary window scores against
+the rest of the reference. Drift is flagged only when the current PSI exceeds both
+``settings.PSI_THRESHOLD`` and the upper tail of those ordinary scores. A real change in the
+distribution still stands far outside that tail. When the reference is too short or too flat
+to calibrate, the result is ``insufficient_data`` rather than a false "no drift".
 """
 
 from __future__ import annotations
@@ -14,6 +22,9 @@ import pandas as pd
 from agentweather.config import settings
 
 _MIN_SAMPLES = 50
+MIN_NULL_WINDOWS = 8        # fewest reference windows needed to calibrate a threshold
+MAX_NULL_WINDOWS = 60       # reference windows sampled (evenly spaced) for the calibration
+NULL_QUANTILE = 0.95
 
 
 def psi(reference: pd.Series, current: pd.Series, bins: int = 10) -> float:
@@ -40,22 +51,53 @@ def psi(reference: pd.Series, current: pd.Series, bins: int = 10) -> float:
     return float(np.sum((cur_prop - ref_prop) * np.log(cur_prop / ref_prop)))
 
 
+def calibrated_threshold(reference: pd.Series, window: int) -> tuple[float | None, int]:
+    """The PSI an ordinary ``window``-sized slice of ``reference`` stays below, and how many
+    reference windows that was measured on.
+
+    Returns ``(None, n)`` when there are too few windows (or too little variation) to say.
+    """
+    values = pd.to_numeric(reference, errors="coerce").dropna().to_numpy()
+    n_windows = len(values) // window if window > 0 else 0
+    if n_windows < MIN_NULL_WINDOWS:
+        return None, n_windows
+
+    picks = np.unique(np.linspace(0, n_windows - 1, min(n_windows, MAX_NULL_WINDOWS))
+                      .round().astype(int))
+    scores = []
+    for k in picks:
+        start, stop = k * window, (k + 1) * window
+        rest = np.concatenate([values[:start], values[stop:]])
+        score = psi(pd.Series(rest), pd.Series(values[start:stop]))
+        if not np.isnan(score):
+            scores.append(score)
+    if len(scores) < MIN_NULL_WINDOWS:
+        return None, len(scores)
+    return float(np.quantile(scores, NULL_QUANTILE)), len(scores)
+
+
 def data_drift(reference: pd.DataFrame, current: pd.DataFrame,
                metrics: list[str] | None = None) -> dict[str, dict]:
-    """Per-metric PSI between a reference and a current frame.
+    """Per-metric PSI between a reference and a current frame, judged against a threshold
+    calibrated on the reference itself.
 
-    Each entry is ``{"psi": float|None, "status": "ok"|"drift"|"insufficient_data"}``.
+    Each entry is ``{"psi", "threshold", "status"}`` with status ``ok``, ``drift`` or
+    ``insufficient_data`` (psi and threshold are None when it cannot be judged).
     """
     metrics = metrics or settings.TARGET_METRICS
     out: dict[str, dict] = {}
     for metric in metrics:
+        unknown = {"psi": None, "threshold": None, "status": "insufficient_data"}
         if metric not in reference.columns or metric not in current.columns:
-            out[metric] = {"psi": None, "status": "insufficient_data"}
+            out[metric] = unknown
             continue
         value = psi(reference[metric], current[metric])
-        if np.isnan(value):
-            out[metric] = {"psi": None, "status": "insufficient_data"}
-        else:
-            status = "drift" if value > settings.PSI_THRESHOLD else "ok"
-            out[metric] = {"psi": round(value, 4), "status": status}
+        window = int(pd.to_numeric(current[metric], errors="coerce").notna().sum())
+        threshold, _ = calibrated_threshold(reference[metric], window)
+        if np.isnan(value) or threshold is None:
+            out[metric] = unknown
+            continue
+        limit = max(settings.PSI_THRESHOLD, threshold)
+        out[metric] = {"psi": round(value, 4), "threshold": round(limit, 4),
+                       "status": "drift" if value > limit else "ok"}
     return out

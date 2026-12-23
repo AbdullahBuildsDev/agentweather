@@ -216,22 +216,54 @@ def test_season_months_wraps_around_the_year():
 
 
 def test_drift_uses_a_same_season_reference_and_ignores_off_season(monkeypatch):
-    now = pd.Timestamp.now(tz="UTC")
-
-    def block(end, periods, mean):
-        ts = pd.date_range(end=end, periods=periods, freq="h")
+    def block(start, end, mean, seed):
+        ts = pd.date_range(start, end, freq="h", tz="UTC", inclusive="left")
         return pd.DataFrame({"city": "islamabad", "timestamp": ts,
-                             "temperature": np.random.default_rng(0).normal(mean, 1, periods)})
+                             "temperature": np.random.default_rng(seed).normal(mean, 1, len(ts))})
 
-    current = block(now, 180, 10.0)                              # recent winter week
-    same_season = block(now - pd.Timedelta(days=35), 200, 10.0)  # ~1 month back, same season
-    off_season = block(now - pd.Timedelta(days=180), 300, 30.0)  # opposite season, very different
-    raw = pd.concat([off_season, same_season, current], ignore_index=True)
-
+    winter_before = block("2024-12-01", "2025-03-01", 10.0, 1)     # earlier winter
+    winter_now = block("2025-12-01", "2026-01-13", 10.0, 2)        # this winter, before the week
+    summer = block("2025-06-01", "2025-09-01", 30.0, 3)            # opposite season, very different
+    current = block("2026-01-13", "2026-01-20", 10.0, 4)           # the week being checked
+    raw = pd.concat([summer, winter_before, winter_now, current], ignore_index=True)
     monkeypatch.setattr(drift_agent, "FeatureStore", _fake_store_factory({settings.FG_RAW: raw}))
     result = drift_agent.drift_node({})["drift"]["islamabad"]["temperature"]
     # the off-season summer rows must not count as drift against a winter week
     assert result["status"] == "ok"
+    assert result["threshold"] >= settings.PSI_THRESHOLD
+
+
+def _autocorrelated_weather(weeks: int, seed: int = 0) -> pd.DataFrame:
+    """Hourly series that drifts slowly, like real weather: weeks differ from the long-run mix."""
+    rng = np.random.default_rng(seed)
+    values = np.zeros(weeks * 168)
+    for i in range(1, len(values)):
+        values[i] = 0.995 * values[i - 1] + rng.normal(0, 0.35)
+    return pd.DataFrame({"temperature": values})
+
+
+def test_ordinary_weeks_are_not_flagged_but_a_real_shift_is():
+    series = _autocorrelated_weather(weeks=140)
+    reference = series.iloc[: 100 * 168]
+    fixed_flags = calibrated_flags = 0
+    held_out = [series.iloc[(100 + k) * 168:(101 + k) * 168] for k in range(40)]
+    for week in held_out:
+        fixed_flags += drift.psi(reference["temperature"], week["temperature"]) > settings.PSI_THRESHOLD
+        calibrated_flags += drift.data_drift(reference, week, ["temperature"])["temperature"]["status"] == "drift"
+    # A fixed 0.2 cut-off calls most ordinary weeks drift; the calibrated one rarely does.
+    assert fixed_flags >= 0.5 * len(held_out)
+    assert calibrated_flags <= 0.2 * len(held_out)
+
+    shifted = held_out[0].assign(temperature=held_out[0]["temperature"] + 12.0)
+    result = drift.data_drift(reference, shifted, ["temperature"])["temperature"]
+    assert result["status"] == "drift" and result["psi"] > result["threshold"]
+
+
+def test_drift_is_insufficient_when_the_reference_is_too_short_to_calibrate():
+    series = _autocorrelated_weather(weeks=6)           # fewer than MIN_NULL_WINDOWS weeks
+    week = series.iloc[-168:]
+    out = drift.data_drift(series.iloc[:-168], week, ["temperature"])["temperature"]
+    assert out == {"psi": None, "threshold": None, "status": "insufficient_data"}
 
 
 def test_psi_is_insufficient_for_a_zero_inflated_reference():

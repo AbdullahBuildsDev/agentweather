@@ -186,7 +186,8 @@ def drift_table(drift: dict) -> pd.DataFrame:
     for city_key, metrics in (drift or {}).items():
         for metric, result in metrics.items():
             rows.append({"city": _city_name(city_key), "metric": metric,
-                         "psi": result.get("psi"), "status": result.get("status")})
+                         "psi": result.get("psi"), "threshold": result.get("threshold"),
+                         "status": result.get("status")})
     return pd.DataFrame(rows)
 
 
