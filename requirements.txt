@@ -1,27 +1,9 @@
-# Core
-pandas
-numpy
-pyarrow
-python-dotenv
-requests
-
-# ML
-scikit-learn
-
-# Feature store & registry
-hopsworks
-
-# Agents & LLM
-langgraph
-groq
-
-# Explainability
-shap
-
-# Dashboard
-streamlit
-plotly
-
-# Dev / tests
-pytest
-ruff
+# Dashboard dependencies, installed by the hosted app (Streamlit Community Cloud). The
+# dashboard reads a published snapshot, so it needs no store client, model stack or LLM
+# library. Tests and the full toolchain are in requirements-dev.txt.
+pandas>=2.2,<3
+numpy>=1.26,<3
+pyarrow>=15
+requests>=2.31,<3
+streamlit>=1.68,<2
+plotly>=6,<8

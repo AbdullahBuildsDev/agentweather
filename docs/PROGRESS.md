@@ -548,3 +548,13 @@ value can propagate.
 - Verified on Actions: a dispatched run ingested both groups and ran the agents cleanly.
 - GitHub's cron fires about every five to six hours, not hourly, so an external scheduler
   that dispatches the workflow is the way to get a true hourly cadence.
+
+## Dashboard deployment prep
+- The hourly workflow now writes the dashboard snapshot (with 7 days of forecast history for
+  the trend view) and publishes it to the `snapshot` branch as one replaced commit each
+  hour, so main stays free of hourly data. The app reads it by URL.
+- `requirements.txt` is the slim dashboard set with version ranges; the pipeline and test
+  packages moved to `requirements-dev.txt`, which CI installs.
+- Replaced the deprecated `use_container_width` with `width="stretch"`.
+- Checked on Python 3.11 with only the slim requirements installed: the dashboard test
+  files pass and the app renders with a history snapshot.

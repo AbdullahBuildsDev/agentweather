@@ -1,0 +1,10 @@
+# Everything needed to run the tests and lint (CI installs this file).
+-r requirements.txt
+python-dotenv
+scikit-learn
+hopsworks[python]
+langgraph
+groq
+shap
+pytest
+ruff

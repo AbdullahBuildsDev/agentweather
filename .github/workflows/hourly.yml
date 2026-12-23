@@ -10,7 +10,7 @@ on:
   workflow_dispatch: {}
 
 permissions:
-  contents: read
+  contents: write     # publish the dashboard snapshot to its own branch
   actions: write      # read the previous run's buffer artifact; let the drift agent start training
 
 concurrency:
@@ -57,6 +57,21 @@ jobs:
           # Drift response: dispatch the training workflow when drift calls for it.
           RETRAIN_ON_DRIFT: "1"
           GITHUB_TOKEN: ${{ github.token }}
+          SNAPSHOT_OUT: snapshot_out/forecast_snapshot.json
+      # The deployed dashboard reads this file. It lives on a branch of its own, replaced by one
+      # commit each hour, so the main history stays free of hourly data.
+      - name: Publish the dashboard snapshot
+        if: ${{ !cancelled() && hashFiles('snapshot_out/forecast_snapshot.json') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd snapshot_out
+          git init -q -b snapshot
+          git config user.name AbdullahBuildsDev
+          git config user.email theabdullah.awan11@gmail.com
+          git add forecast_snapshot.json
+          git commit -q -m "Publish forecast snapshot"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" snapshot
       - name: Upload local buffer as a safety mirror
         if: always()
         uses: actions/upload-artifact@v4

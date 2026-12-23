@@ -58,3 +58,19 @@ def test_only_the_hourly_workflow_is_scheduled_for_ingestion_and_agents():
     assert "schedule" in _load("hourly.yml")["triggers"]
     for name in ("feature_pipeline.yml", "agents.yml"):
         assert "schedule" not in _load(name)["triggers"]
+
+
+def test_the_hourly_workflow_publishes_the_snapshot_to_the_branch_the_app_reads():
+    from agentweather.config import settings
+    doc = _load("hourly.yml")
+    assert doc["permissions"]["contents"] == "write"
+    publish = next(s for s in _steps("hourly.yml") if "Publish" in s.get("name", ""))
+    assert "snapshot" in publish["run"] and "--force" in publish["run"]
+    assert "/snapshot/forecast_snapshot.json" in settings.SNAPSHOT_URL
+
+
+def test_the_deploy_requirements_stay_slim():
+    text = (WORKFLOWS.parents[1] / "requirements.txt").read_text()
+    for heavy in ("hopsworks", "scikit-learn", "langgraph", "groq", "shap", "statsmodels"):
+        assert heavy not in text
+    assert "streamlit" in text and "plotly" in text

@@ -49,7 +49,7 @@ for daily progress. The project brief and a plain-language explainer are in [`do
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 cp .env.example .env   # then fill in your keys
 ```
 
@@ -97,6 +97,17 @@ once per 24 hours. Anywhere else the outcome is logged as `retrain_recommended`.
 LLM calls (prompt, response, latency, status), drift events and failures are kept in the
 feature store (`agent_call_log`, `drift_log`, `failure_log`), so the dashboard can show failures
 across runs.
+
+## Deploying the dashboard
+The hourly workflow ends by publishing the latest ledger (forecasts, alerts, reports, drift,
+recent logs and the last 7 days of forecast history) as `forecast_snapshot.json` on the
+`snapshot` branch. The dashboard reads that file from
+`raw.githubusercontent.com`, so the deployed app needs no Hopsworks key, no model files and no
+LLM key. Set `SNAPSHOT_URL` to read a different file.
+
+On Streamlit Community Cloud: new app, repository `AbdullahBuildsDev/agentweather`, branch
+`main`, main file `streamlit_app.py`, Python 3.11 under advanced settings. It installs the
+slim `requirements.txt`; `requirements-dev.txt` adds the pipeline and test tools.
 
 ## Deliverables
 

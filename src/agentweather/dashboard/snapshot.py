@@ -13,6 +13,10 @@ import logging
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pandas as pd
+
+from agentweather.config import settings
+
 log = logging.getLogger(__name__)
 
 
@@ -23,6 +27,26 @@ def write_snapshot(ledger: dict, path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
     return path
+
+
+def history_rows(stored: pd.DataFrame | None, current: pd.DataFrame | None = None,
+                 days: int = settings.SNAPSHOT_HISTORY_DAYS) -> list[dict]:
+    """Recent forecasts as JSON-ready rows, for the dashboard's trend view.
+
+    ``stored`` is the forecasts group, ``current`` the rows this run just produced (the store
+    may not show them yet). One row per city and target time, the newest generation winning.
+    """
+    parts = [f for f in (stored, current) if f is not None and not f.empty]
+    if not parts:
+        return []
+    frame = pd.concat(parts, ignore_index=True)
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=True)
+    frame["generated_at"] = pd.to_datetime(frame["generated_at"], utc=True)
+    frame = frame.sort_values("generated_at").drop_duplicates(["city", "timestamp"], keep="last")
+    frame = frame[frame["generated_at"] >= frame["generated_at"].max() - pd.Timedelta(days=days)]
+    for col in ("timestamp", "generated_at"):
+        frame[col] = frame[col].map(lambda t: t.isoformat())
+    return json.loads(frame.to_json(orient="records"))
 
 
 def load_snapshot(source: str | Path) -> dict | None:

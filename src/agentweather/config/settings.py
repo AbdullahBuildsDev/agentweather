@@ -262,6 +262,11 @@ RANDOM_STATE = 42
 MODELS_DIR = Path("models/artifacts")
 REPORTS_DIR = Path("reports")
 REGISTRY_PATH = MODELS_DIR / "registry.json"
+# The hourly workflow publishes the latest ledger as JSON to this branch; the deployed
+# dashboard reads it, so it needs no store credentials. SNAPSHOT_URL overrides it.
+SNAPSHOT_URL = ("https://raw.githubusercontent.com/AbdullahBuildsDev/agentweather/"
+                "snapshot/forecast_snapshot.json")
+SNAPSHOT_HISTORY_DAYS = 7
 
 # --- Feature store ------------------------------------------------------------
 # Local Parquet buffer: written on every run, and the fallback when Hopsworks is

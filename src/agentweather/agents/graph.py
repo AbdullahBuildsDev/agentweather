@@ -7,7 +7,9 @@ previous steps' results in one shared state and there are no concurrent writes t
 
 from __future__ import annotations
 
+import os
 import sys
+from pathlib import Path
 
 from langgraph.graph import END, START, StateGraph
 
@@ -18,6 +20,7 @@ from agentweather.agents.forecast_agent import forecast_node
 from agentweather.agents.report_agent import report_node
 from agentweather.agents.state import ForecastLedger, new_ledger
 from agentweather.config import settings
+from agentweather.dashboard import snapshot
 from agentweather.monitoring import logging as run_log
 from agentweather.store import model_store
 from agentweather.store.feature_store import FeatureStore
@@ -76,6 +79,24 @@ def main() -> None:
 
     rows = persist.persist(ledger, store)
     print(f"persisted {rows} forecast row(s) to '{settings.FG_FORECASTS}'")
+    publish_snapshot(ledger, store)
+
+
+def publish_snapshot(ledger: dict, store: FeatureStore) -> None:
+    """Write the dashboard snapshot to ``SNAPSHOT_OUT`` when that is set (the hourly workflow).
+
+    A snapshot problem never fails the run: the forecasts are already stored.
+    """
+    target = os.getenv("SNAPSHOT_OUT")
+    if not target:
+        return
+    try:
+        ledger["history"] = snapshot.history_rows(store.read(settings.FG_FORECASTS),
+                                                  persist.forecast_rows(ledger))
+        snapshot.write_snapshot(ledger, Path(target))
+        print(f"snapshot written to {target} ({len(ledger['history'])} history row(s))")
+    except Exception as exc:  # noqa: BLE001 - keep the run green, the forecasts are stored
+        print(f"::warning title=Snapshot not written::{type(exc).__name__}: {exc}")
 
 
 if __name__ == "__main__":

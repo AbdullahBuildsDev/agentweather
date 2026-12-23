@@ -33,7 +33,7 @@ def _ledger() -> dict:
     The committed file is tried even when a ``SNAPSHOT_URL`` is set but fails to load, and the
     live fallback is guarded so a deploy without a backend shows a message, not a traceback.
     """
-    for source in (os.getenv("SNAPSHOT_URL"), SNAPSHOT_FILE):
+    for source in (os.getenv("SNAPSHOT_URL", settings.SNAPSHOT_URL), SNAPSHOT_FILE):
         if not source:
             continue
         snap = snapshot.load_snapshot(source)
@@ -88,9 +88,11 @@ def _report_csv(name: str) -> pd.DataFrame:
     return pd.read_csv(path) if path.exists() else pd.DataFrame()
 
 
-@st.cache_data(ttl=900)
-def _history() -> pd.DataFrame:
-    """Past forecasts for the trend view, from the local buffer (grows as runs accumulate)."""
+def _history(ledger: dict) -> pd.DataFrame:
+    """Past forecasts for the trend view: the snapshot's rows, else the local buffer."""
+    rows = ledger.get("history") or []
+    if rows:
+        return pd.DataFrame(rows)
     from agentweather.store.local_store import LocalStore
     frame = LocalStore().read(settings.FG_FORECASTS)
     return frame if frame is not None else pd.DataFrame()
@@ -194,22 +196,22 @@ def _eda_tab(city_key: str) -> None:
         st.caption("Hourly history, " + "; ".join(
             f"{settings.CITIES[c].name}: {p['rows']:,} rows from {p['start'][:10]} to "
             f"{p['end'][:10]}" for c, p in period.items() if c in settings.CITIES))
-    st.dataframe(charts.eda_stats_table(summary, metric), use_container_width=True,
+    st.dataframe(charts.eda_stats_table(summary, metric), width="stretch",
                  hide_index=True)
     left, right = st.columns(2)
     for column, fig in ((left, charts.eda_histogram_figure(summary, metric)),
                         (right, charts.eda_profile_figure(summary, metric, "hourly"))):
         if fig is not None:
-            column.plotly_chart(fig, use_container_width=True)
+            column.plotly_chart(fig, width="stretch")
     monthly = charts.eda_profile_figure(summary, metric, "monthly")
     if monthly is not None:
-        st.plotly_chart(monthly, use_container_width=True)
+        st.plotly_chart(monthly, width="stretch")
     st.markdown("**What the data shows**\n" + "\n".join(
         f"- {line}" for line in eda.findings(summary, metric)))
     corr = charts.eda_correlation_figure(summary, city_key)
     if corr is not None:
         st.subheader(f"How the metrics move together ({settings.CITIES[city_key].name})")
-        st.plotly_chart(corr, use_container_width=True)
+        st.plotly_chart(corr, width="stretch")
 
 
 def _alerts_panel(alerts: list[dict], city_key: str, forecast: dict | None) -> None:
@@ -248,7 +250,7 @@ def main() -> None:
 
     with st.sidebar:
         st.header("Controls")
-        if st.button("Refresh now", use_container_width=True):
+        if st.button("Refresh now", width="stretch"):
             st.cache_data.clear()
         names = {settings.CITIES[k].name: k for k in settings.CITIES}
         city_key = names[st.radio("City", list(names))]
@@ -286,22 +288,22 @@ def main() -> None:
 
     with tab_compare:
         st.subheader("Both cities, next 24 hours")
-        st.dataframe(charts.comparison_table(ledger), use_container_width=True, hide_index=True)
+        st.dataframe(charts.comparison_table(ledger), width="stretch", hide_index=True)
         metric = st.selectbox("Map metric", settings.TARGET_METRICS, key="map_metric")
         fig = charts.city_map_figure(ledger, metric)
         if fig is not None:
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
 
     with tab_trend:
         st.subheader("Forecast history")
-        history = _history()
+        history = _history(ledger)
         if history.empty:
             st.info("No forecast history yet — it builds up as the hourly agent runs land.")
         else:
             metric = st.selectbox("Metric", settings.TARGET_METRICS, key="trend_metric")
             fig = charts.history_figure(history, metric)
             if fig is not None:
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width="stretch")
             else:
                 st.info("Not enough history for this metric yet.")
 
@@ -319,12 +321,12 @@ def main() -> None:
         if metrics.empty:
             st.info("No model-metrics report found.")
         else:
-            st.plotly_chart(charts.skill_figure(metrics), use_container_width=True)
+            st.plotly_chart(charts.skill_figure(metrics), width="stretch")
             best = charts.best_metrics(metrics)
             cols = ["city", "metric", "model", "rmse", "r2",
                     "beats_baseline", "beats_climatology", "low_skill"]
             st.dataframe(best[[c for c in cols if c in best.columns]].round(3),
-                         use_container_width=True, hide_index=True)
+                         width="stretch", hide_index=True)
             st.caption("RMSE and R² are on the held-out test window; low-skill marks R² "
                        "below the threshold.")
 
@@ -342,7 +344,7 @@ def main() -> None:
                 st.warning(f"This explains the {_MODEL_NAMES.get(shap_model, shap_model)}; the "
                            f"current champion is the {_MODEL_NAMES.get(champ_model, champ_model)}. "
                            "Re-run the explainability step after training.")
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
         else:
             st.info("No SHAP importance available for this city and metric.")
 
@@ -358,7 +360,7 @@ def main() -> None:
             styled = table.round(4).style.map(
                 lambda s: f"color:{charts.drift_status_color(s)};font-weight:600",
                 subset=["status"])
-            st.dataframe(styled, use_container_width=True, hide_index=True)
+            st.dataframe(styled, width="stretch", hide_index=True)
             st.caption("PSI compares the last week against the same season in earlier years. "
                        "The limit is calibrated on that history, so an ordinary week is not "
                        "drift; 'insufficient_data' means it cannot tell, not that there is no drift.")
@@ -367,7 +369,7 @@ def main() -> None:
         if model_table.empty:
             st.info("No champion forecasts to check yet.")
         else:
-            st.dataframe(model_table, use_container_width=True, hide_index=True)
+            st.dataframe(model_table, width="stretch", hide_index=True)
             st.caption("Recent forecast error against the error each champion was registered "
                        "with; drift is a ratio above the limit.")
         st.subheader("Drift events (all runs)")
@@ -375,7 +377,7 @@ def main() -> None:
         if events.empty:
             st.success("No drift events recorded.")
         else:
-            st.dataframe(events, use_container_width=True, hide_index=True)
+            st.dataframe(events, width="stretch", hide_index=True)
 
     with tab_health:
         errors = ledger.get("errors", [])
@@ -394,14 +396,14 @@ def main() -> None:
         if failures.empty:
             st.success("No failures recorded.")
         else:
-            st.dataframe(failures, use_container_width=True, hide_index=True)
+            st.dataframe(failures, width="stretch", hide_index=True)
         st.subheader("Recent LLM calls")
         if calls.empty:
             st.info("No LLM calls recorded yet.")
         else:
             ok = float((calls["status"] == "ok").mean())
             st.caption(f"{len(calls)} recent call(s); {ok:.0%} returned usable text.")
-            st.dataframe(calls, use_container_width=True, hide_index=True)
+            st.dataframe(calls, width="stretch", hide_index=True)
 
     st.divider()
     st.caption("Demo project, not an official forecast. Weather and air-quality data from "

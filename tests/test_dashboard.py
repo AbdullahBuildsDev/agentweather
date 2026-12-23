@@ -115,3 +115,26 @@ def test_model_drift_table_flattens_the_ledger_section():
     table = charts.model_drift_table(section)
     assert table.loc[0, ["city", "metric", "ratio", "status"]].tolist() == ["Lahore", "aqi", 2.0, "drift"]
     assert charts.model_drift_table({}).empty
+
+
+def test_history_rows_keep_the_newest_forecast_per_target_within_the_window():
+    stored = pd.DataFrame({
+        "city": ["lahore", "lahore", "lahore"],
+        "timestamp": ["2026-12-24T01:00:00+00:00", "2026-12-24T02:00:00+00:00",
+                      "2026-12-10T01:00:00+00:00"],
+        "generated_at": ["2026-12-23T01:00:00+00:00", "2026-12-23T02:00:00+00:00",
+                         "2026-12-09T01:00:00+00:00"],
+        "aqi": [100.0, 110.0, 50.0]})
+    current = pd.DataFrame({"city": ["lahore"], "timestamp": ["2026-12-24T02:00:00+00:00"],
+                            "generated_at": ["2026-12-23T02:00:00+00:00"], "aqi": [120.0]})
+    rows = snapshot.history_rows(stored, current)
+    assert [r["aqi"] for r in rows] == [100.0, 120.0]       # old row dropped, newest wins
+    assert snapshot.history_rows(None, None) == []
+
+
+def test_history_rows_survive_a_json_round_trip(tmp_path):
+    frame = pd.DataFrame({"city": ["lahore"], "timestamp": ["2026-12-24T02:00:00+00:00"],
+                          "generated_at": ["2026-12-23T02:00:00+00:00"], "aqi": [1.5]})
+    ledger = {"history": snapshot.history_rows(frame)}
+    loaded = snapshot.load_snapshot(snapshot.write_snapshot(ledger, tmp_path / "s.json"))
+    assert loaded["history"][0]["aqi"] == 1.5
