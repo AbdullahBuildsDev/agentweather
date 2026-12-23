@@ -1,11 +1,16 @@
-# Dependencies for the daily training job: data access, classical models, feature store.
-# The heavy families (deep learning, statistical, LLM, dashboard) are not needed here.
+# Dependencies for the daily training job: data access, the three model families, feature
+# store. The LLM and dashboard deps are not needed here.
 pandas
 numpy
 pyarrow
 python-dotenv
 requests
+# Classical (Ridge, Random Forest) and deep-learning (MLP) families.
 scikit-learn
+# Statistical family (SARIMAX); a benchmark in the comparison, not in the live bundle.
+statsmodels
+# Explainability: the SHAP report is regenerated with each training run.
+shap
 # The `python` extra provides the delta-rs reader/writer the non-Spark client needs to
 # read the offline feature groups and write to the model registry.
 hopsworks[python]

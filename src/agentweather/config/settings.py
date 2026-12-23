@@ -113,6 +113,18 @@ LOW_SKILL_R2 = 0.3
 # Metrics whose values are angles in degrees; evaluated with wrap-aware (circular) error.
 CIRCULAR_METRICS = ["wind_direction"]
 
+# Display unit per metric, shared by the report and the dashboard so the two never diverge.
+METRIC_UNITS = {
+    "temperature": "°C",
+    "precipitation": " mm",
+    "precipitation_probability": "%",
+    "humidity": "%",
+    "uv_index": "",
+    "wind_speed": " km/h",
+    "wind_direction": "°",
+    "aqi": " US AQI",
+}
+
 # --- Alert rules --------------------------------------------------------------
 # Fixed hazard thresholds the alert agent applies to a forecast value. Each rule names
 # the metric, the inclusive lower bound that triggers it, a severity, the audience it

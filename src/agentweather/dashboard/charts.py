@@ -10,7 +10,6 @@ from __future__ import annotations
 import pandas as pd
 import plotly.graph_objects as go
 
-from agentweather.agents.report_agent import _UNITS
 from agentweather.config import settings
 
 # Categorical slots 1-2 (validated) for the two cities; a single hue for magnitude.
@@ -20,6 +19,9 @@ MAGNITUDE_HUE = "#257de0"
 STATUS_COLORS = {"good": "#008a17", "warning": "#f2a600", "serious": "#f47230",
                  "critical": "#ec4647", "insufficient_data": "#9c9c9c", "drift": "#ec4647",
                  "ok": "#008a17"}
+# Alert severities (settings.ALERT_RULES use advisory / warning / severe) mapped onto the
+# status ramp, so each level has its own colour rather than falling back to grey.
+SEVERITY_COLORS = {"advisory": "#f2a600", "warning": "#f47230", "severe": "#ec4647"}
 TEXT_PRIMARY, TEXT_SECONDARY, GRID = "#191919", "#666666", "#e6e6e6"
 
 LOW_SKILL_R2 = settings.LOW_SKILL_R2
@@ -79,34 +81,51 @@ def importance_figure(importance: pd.DataFrame, city_key: str, metric: str,
     return _base_layout(fig, height=max(320, 28 * len(sub)))
 
 
+# Full US-AQI scale: the six official bands, each with its colour and category name. The
+# earlier version stopped at red (>150), but Lahore's winter smog reaches ~500.
+_AQI_BANDS = [
+    (50, "#008a17", "Good"),
+    (100, "#f2a600", "Moderate"),
+    (150, "#f47230", "Unhealthy (sensitive)"),
+    (200, "#ec4647", "Unhealthy"),
+    (300, "#8f3f97", "Very unhealthy"),
+    (float("inf"), "#7e0023", "Hazardous"),
+]
+
+
 def aqi_color(value: float | None) -> str:
-    """US-AQI band colour: green / yellow / orange / red (grey when unknown)."""
+    """US-AQI band colour across all six official bands (grey when unknown)."""
     if value is None:
         return "#9c9c9c"
-    if value <= 50:
-        return STATUS_COLORS["good"]
-    if value <= 100:
-        return STATUS_COLORS["warning"]
-    if value <= 150:
-        return STATUS_COLORS["serious"]
-    return STATUS_COLORS["critical"]
+    return next(colour for ceiling, colour, _ in _AQI_BANDS if value <= ceiling)
+
+
+def aqi_category(value: float | None) -> str:
+    """US-AQI category name (empty when unknown), e.g. 'Unhealthy'."""
+    if value is None:
+        return ""
+    return next(name for ceiling, _, name in _AQI_BANDS if value <= ceiling)
 
 
 def unit(metric: str) -> str:
-    return _UNITS.get(metric, "")
+    return settings.METRIC_UNITS.get(metric, "")
 
 
 def comparison_table(ledger: dict) -> pd.DataFrame:
-    """Current forecast value per metric, one column per city, for a side-by-side view."""
+    """Current forecast value per metric, one numeric column per city, for a side-by-side view.
+
+    Values stay numeric (the unit moves into the metric label) so the city columns sort.
+    """
     forecasts = ledger.get("forecasts", {})
     rows = []
     for metric in settings.TARGET_METRICS:
-        row = {"metric": metric.replace("_", " ")}
+        suffix = unit(metric).strip()
+        label = f"{metric.replace('_', ' ')} ({suffix})" if suffix else metric.replace("_", " ")
+        row = {"metric": label}
         for city_key in settings.CITIES:
             reading = forecasts.get(city_key, {}).get("metrics", {}).get(metric, {})
             value = reading.get("value")
-            row[_city_name(city_key)] = ("n/a" if value is None
-                                         else f"{round(value, 1)}{unit(metric)}")
+            row[_city_name(city_key)] = None if value is None else round(value, 1)
         rows.append(row)
     return pd.DataFrame(rows)
 
@@ -169,3 +188,12 @@ def drift_table(drift: dict) -> pd.DataFrame:
             rows.append({"city": _city_name(city_key), "metric": metric,
                          "psi": result.get("psi"), "status": result.get("status")})
     return pd.DataFrame(rows)
+
+
+def drift_status_color(status: str) -> str:
+    """Colour for a drift status, from the reserved status ramp."""
+    if status == "drift":
+        return STATUS_COLORS["drift"]
+    if status == "insufficient_data":
+        return STATUS_COLORS["insufficient_data"]
+    return STATUS_COLORS["ok"]

@@ -11,16 +11,7 @@ from agentweather.agents import llm
 from agentweather.agents.state import ForecastLedger
 from agentweather.config import settings
 
-_UNITS = {
-    "temperature": "°C",
-    "precipitation": " mm",
-    "precipitation_probability": "%",
-    "humidity": "%",
-    "uv_index": "",
-    "wind_speed": " km/h",
-    "wind_direction": "°",
-    "aqi": " US AQI",
-}
+_UNITS = settings.METRIC_UNITS
 
 _SYSTEM = (
     "You are a concise weather desk writer. Using ONLY the numbers given, write a short "

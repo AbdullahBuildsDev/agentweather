@@ -21,7 +21,15 @@ import joblib
 import pandas as pd
 
 from agentweather.config import settings
-from agentweather.models import baseline, classical, dataset, evaluate, registry
+from agentweather.models import (
+    baseline,
+    classical,
+    dataset,
+    deep,
+    evaluate,
+    registry,
+    statistical,
+)
 from agentweather.pipelines import training_data
 from agentweather.store import model_store
 
@@ -64,10 +72,29 @@ def evaluate_city_metric(frame: pd.DataFrame, metric: str,
         "baseline": evaluate.scores(y_eval, base_pred[valid], circular),
         "climatology": evaluate.scores(y_eval, clim_pred[valid], circular),
     }
+    family_of = {"baseline": "reference", "climatology": "reference"}
     for name, model in classical.build_models().items():
         model.fit(x_dev, y_dev)
         pred = pd.Series(model.predict(x_test), index=y_test.index)
         report_scores[name] = evaluate.scores(y_eval, pred[valid], circular)
+        family_of[name] = "classical"
+
+    # Deep-learning and statistical families: benchmarks scored on the same test rows so all
+    # three families are compared against the baselines. They are reported only - the
+    # promotion gate stays classical, so inference and the live bundle are unaffected.
+    for name, model in deep.build_models().items():
+        model.fit(x_dev, y_dev)
+        pred = pd.Series(model.predict(x_test), index=y_test.index)
+        report_scores[name] = evaluate.scores(y_eval, pred[valid], circular)
+        family_of[name] = "deep"
+
+    sarimax = statistical.predict_targets(dev, test, metric, HORIZON)
+    if sarimax is not None:
+        sarimax = sarimax.reindex(y_test.index)
+        ok = valid & sarimax.notna()
+        if int(ok.sum()) >= HORIZON:
+            report_scores["sarimax"] = evaluate.scores(y_test[ok], sarimax[ok], circular)
+            family_of["sarimax"] = "statistical"
 
     base_rmse = report_scores["baseline"]["rmse"]
     clim_rmse = report_scores["climatology"]["rmse"]
@@ -88,13 +115,14 @@ def evaluate_city_metric(frame: pd.DataFrame, metric: str,
     production.fit(x_full, y_full)
 
     rows = []
-    for name in ("baseline", "climatology", *classical.build_models()):
-        s = report_scores[name]
-        is_model = name not in ("baseline", "climatology")
+    for name, s in report_scores.items():
+        family = family_of[name]
+        is_model = family != "reference"
         rows.append({
             "city": frame["city"].iloc[0],
             "metric": metric,
             "model": name,
+            "family": family,
             **s,
             "circular": circular,
             "baseline_rmse": base_rmse,
@@ -194,6 +222,15 @@ def run(models_dir: Path = settings.MODELS_DIR,
     if not report.empty:
         report.to_csv(reports_dir / "model_metrics.csv", index=False)
         _write_metrics_markdown(report, reports_dir / "model_metrics.md")
+        # Regenerate the SHAP report from the champions just saved, so the explainability
+        # report never lags behind a retrain. Best-effort: a failure here must not fail
+        # training, and it is skipped when no champion artifacts are present.
+        if any(models_dir.glob("*.joblib")):
+            try:
+                from agentweather.models import explain
+                explain.write_summary(explain.explain_all(models_dir, reports_dir), reports_dir)
+            except Exception as exc:  # noqa: BLE001 - the metrics report is the priority
+                log.warning("feature importance not regenerated (%s)", exc)
 
     # Publish to the cloud registry unless an existing bundle could not be restored: there the
     # artifacts here cover only this run's promotions, so publishing would overwrite the full

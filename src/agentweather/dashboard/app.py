@@ -7,6 +7,7 @@ one the agents produced, and a stale or low-skill value is labelled, never hidde
 
 from __future__ import annotations
 
+import html
 import os
 
 import pandas as pd
@@ -15,21 +16,76 @@ import streamlit as st
 from agentweather.config import settings
 from agentweather.dashboard import charts, snapshot
 
-st.set_page_config(page_title="AgentWeather", layout="wide")
+st.set_page_config(page_title="AgentWeather", page_icon="⛅", layout="wide")
 
 SNAPSHOT_FILE = settings.REPORTS_DIR / "forecast_snapshot.json"
+HORIZON = settings.FORECAST_HORIZON_HOURS
+PKT = "Asia/Karachi"
 
 
 @st.cache_data(ttl=900, show_spinner="Loading the latest forecasts...")
 def _ledger() -> dict:
-    """The latest ledger: a published snapshot if one exists, else a live local run."""
-    snap = snapshot.load_snapshot(os.getenv("SNAPSHOT_URL") or SNAPSHOT_FILE)
-    if snap is not None:
-        return snap
-    from agentweather.agents import graph
-    from agentweather.store import model_store
-    model_store.load()               # restore champions if a cloud bundle exists
-    return dict(graph.run())
+    """The latest ledger: a published snapshot (URL, then the committed file), else a live run.
+
+    The committed file is tried even when a ``SNAPSHOT_URL`` is set but fails to load, and the
+    live fallback is guarded so a deploy without a backend shows a message, not a traceback.
+    """
+    for source in (os.getenv("SNAPSHOT_URL"), SNAPSHOT_FILE):
+        if not source:
+            continue
+        snap = snapshot.load_snapshot(source)
+        if snap is not None:
+            return snap
+    try:
+        from agentweather.agents import graph
+        from agentweather.store import model_store
+        model_store.load()           # restore champions if a cloud bundle exists
+        return dict(graph.run())
+    except Exception as exc:          # noqa: BLE001 - never show a traceback to visitors
+        return {"forecasts": {}, "alerts": [], "reports": {}, "drift": {},
+                "errors": [f"live forecast unavailable ({type(exc).__name__})"]}
+
+
+def _freshness(ledger: dict) -> tuple[str, bool]:
+    """A human 'updated N ago' label from ``snapshot_at`` and whether it is older than 3h."""
+    stamp = ledger.get("snapshot_at")
+    if not stamp:
+        return "", False
+    age = pd.Timestamp.now(tz="UTC") - pd.to_datetime(stamp, utc=True)
+    minutes = max(int(age.total_seconds() // 60), 0)
+    if minutes < 60:
+        label = f"{minutes} min ago"
+    elif minutes < 60 * 48:
+        label = f"{minutes // 60}h ago"
+    else:
+        label = f"{minutes // (60 * 24)}d ago"
+    return label, age > pd.Timedelta(hours=3)
+
+
+_COMPASS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
+            "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
+
+
+def _compass(degrees: float) -> str:
+    """16-point compass name for a bearing in degrees."""
+    return _COMPASS[int((degrees % 360) / 22.5 + 0.5) % 16]
+
+
+def _explained_model(importance: pd.DataFrame, city_key: str, metric: str) -> str | None:
+    """The model the SHAP file was computed for, for one city and metric."""
+    if "model" not in importance.columns:
+        return None
+    sub = importance[(importance["city"] == city_key) & (importance["metric"] == metric)]
+    return None if sub.empty else str(sub["model"].iloc[0])
+
+
+def _champion_model(metrics: pd.DataFrame, city_key: str, metric: str) -> str | None:
+    """The current champion model for one city and metric, from the metrics report."""
+    if metrics.empty or "is_best" not in metrics.columns:
+        return None
+    sub = metrics[(metrics["city"] == city_key) & (metrics["metric"] == metric)
+                  & metrics["is_best"]]
+    return None if sub.empty else str(sub["model"].iloc[0])
 
 
 @st.cache_data(ttl=900)
@@ -50,6 +106,11 @@ def _label(metric: str) -> str:
     return metric.replace("_", " ").title().replace("Aqi", "AQI").replace("Uv", "UV")
 
 
+# Plain-language names so a public card does not show model jargon.
+_MODEL_NAMES = {"ridge": "linear model", "random_forest": "random forest",
+                "mlp": "neural net", "sarimax": "statistical"}
+
+
 def _card(label: str, number: str, unit: str, tag: str, accent: str) -> str:
     unit_html = f"<span style='font-size:13px;color:#666;font-weight:500'> {unit}</span>" if unit else ""
     return (
@@ -62,44 +123,65 @@ def _card(label: str, number: str, unit: str, tag: str, accent: str) -> str:
         f"<div style='color:#999;font-size:11px;min-height:14px'>{tag}</div></div>")
 
 
-def _forecast_cards(forecast: dict) -> None:
+def _forecast_cards(forecast: dict, city_key: str) -> None:
     items = list(forecast.get("metrics", {}).items())
     for start in range(0, len(items), 4):
         cols = st.columns(4)
         for col, (metric, reading) in zip(cols, items[start:start + 4]):
             value = reading.get("value")
-            number = "n/a" if value is None else f"{round(value, 1)}"
             unit = "" if value is None else charts.unit(metric).strip()
+            if value is None:
+                number = "n/a"
+            elif metric == "wind_direction":
+                number = f"{_compass(value)} {round(value)}"
+            else:
+                number = f"{round(value, 1)}"
             if metric == "aqi":
                 accent = charts.aqi_color(value)
             elif reading.get("low_skill"):
                 accent = charts.STATUS_COLORS["warning"]
             else:
-                accent = charts.CITY_COLORS.get("islamabad", "#257de0")
+                accent = charts.CITY_COLORS.get(city_key, "#257de0")
             tags = []
-            if reading.get("model") == "baseline":
+            if metric == "aqi" and value is not None:
+                tags.append(charts.aqi_category(value))
+            model = reading.get("model")
+            if model == "baseline":
                 tags.append("carried forward")
-            elif reading.get("model"):
-                tags.append(reading["model"])
+            elif model:
+                tags.append(_MODEL_NAMES.get(model, model))
             if reading.get("low_skill"):
-                tags.append("low-skill")
-            col.markdown(_card(_label(metric), number, unit, " · ".join(tags), accent),
+                tags.append("low confidence")
+            tag = html.escape(" · ".join(t for t in tags if t))
+            col.markdown(_card(_label(metric), number, unit, tag, accent),
                          unsafe_allow_html=True)
 
 
-def _alerts_panel(alerts: list[dict], city_key: str) -> None:
+def _alerts_panel(alerts: list[dict], city_key: str, forecast: dict | None) -> None:
     city_alerts = [a for a in alerts if a.get("city") == city_key]
-    if not city_alerts:
-        st.success("No weather alerts in effect.")
+    if city_alerts:
+        for a in city_alerts:
+            colour = charts.SEVERITY_COLORS.get(a.get("severity"), "#666666")
+            skill = " · low confidence" if a.get("low_skill") else ""
+            severity = html.escape(str(a.get("severity", "")).upper())
+            message = html.escape(str(a.get("message", "")))
+            audience = html.escape(str(a.get("audience", "")))
+            st.markdown(
+                f"<div style='border-left:4px solid {colour};padding:8px 12px;margin:6px 0;"
+                f"background:rgba(0,0,0,0.03)'><b>{severity}</b> — {message} "
+                f"<span style='color:#666'>({audience}{skill})</span></div>",
+                unsafe_allow_html=True)
         return
-    for a in city_alerts:
-        colour = charts.STATUS_COLORS.get(a.get("severity"), "#666666")
-        skill = " · low-skill" if a.get("low_skill") else ""
-        st.markdown(
-            f"<div style='border-left:4px solid {colour};padding:8px 12px;margin:6px 0;"
-            f"background:rgba(0,0,0,0.03)'><b>{a.get('severity', '').upper()}</b> — "
-            f"{a.get('message')} <span style='color:#666'>({a.get('audience')}{skill})</span>"
-            f"</div>", unsafe_allow_html=True)
+    # No alerts listed: say whether that is a genuine all-clear or that the alert rules could
+    # not run, so an empty list is never shown as a false all-clear.
+    has_values = forecast is not None and any(
+        r.get("value") is not None for r in forecast.get("metrics", {}).values())
+    if not has_values:
+        st.warning("Alerts unavailable — no usable forecast for this city.")
+    elif forecast.get("stale"):
+        st.warning("No active alerts, but the latest data is stale, so this may be incomplete.")
+    else:
+        st.success("No weather alerts in effect.")
 
 
 def main() -> None:
@@ -119,16 +201,26 @@ def main() -> None:
     forecast = forecasts.get(city_key)
     city_name = settings.CITIES[city_key].name
 
+    updated, stale_snapshot = _freshness(ledger)
+    if updated:
+        st.caption(f"Updated {updated}")
+    if stale_snapshot:
+        st.warning("This snapshot is over 3 hours old — the hourly pipeline may have stopped, "
+                   "so the forecasts below may be out of date.")
+
     if forecast is None:
         st.warning(f"No forecast available for {city_name}. See the health panel below.")
     else:
         if forecast.get("stale"):
             st.warning(f"Live data is {forecast.get('data_age_hours')}h old (stale) — "
                        "the forecast may not reflect current conditions.")
-        as_of = pd.to_datetime(forecast["as_of"]).strftime("%Y-%m-%d %H:%M UTC")
-        st.subheader(f"{city_name} — next 24 hours")
-        st.caption(f"from data as of {as_of}")
-        _forecast_cards(forecast)
+        target = pd.to_datetime(forecast["as_of"], utc=True) + pd.Timedelta(hours=HORIZON)
+        as_of_pkt = pd.to_datetime(forecast["as_of"], utc=True).tz_convert(PKT)
+        st.subheader(f"{city_name} — forecast for {target.tz_convert(PKT).strftime('%d %b %H:%M')}"
+                     " PKT")
+        st.caption(f"{target.strftime('%Y-%m-%d %H:%M')} UTC · from data as of "
+                   f"{as_of_pkt.strftime('%d %b %H:%M')} PKT")
+        _forecast_cards(forecast, city_key)
 
     tabs = st.tabs(["Compare & map", "Trend", "Report & alerts",
                     "Model skill", "Explainability", "Drift", "Health"])
@@ -156,7 +248,7 @@ def main() -> None:
 
     with tabs[2]:
         st.subheader("Alerts")
-        _alerts_panel(ledger.get("alerts", []), city_key)
+        _alerts_panel(ledger.get("alerts", []), city_key, forecast)
         st.subheader("Outlook")
         st.write(ledger.get("reports", {}).get(city_key) or "No report produced.")
 
@@ -180,6 +272,14 @@ def main() -> None:
         fig = (None if importance.empty
                else charts.importance_figure(importance, city_key, metric))
         if fig is not None:
+            # Guard against a stale SHAP file: if it was computed for a different model than the
+            # current champion, say so rather than attributing it to the wrong model.
+            shap_model = _explained_model(importance, city_key, metric)
+            champ_model = _champion_model(_report_csv("model_metrics.csv"), city_key, metric)
+            if shap_model and champ_model and shap_model != champ_model:
+                st.warning(f"This explains the {_MODEL_NAMES.get(shap_model, shap_model)}; the "
+                           f"current champion is the {_MODEL_NAMES.get(champ_model, champ_model)}. "
+                           "Re-run the explainability step after training.")
             st.plotly_chart(fig, use_container_width=True)
         else:
             st.info("No SHAP importance available for this city and metric.")
@@ -189,7 +289,10 @@ def main() -> None:
         if table.empty:
             st.info("No drift results (needs raw history in the store).")
         else:
-            st.dataframe(table.round(4), use_container_width=True, hide_index=True)
+            styled = table.round(4).style.map(
+                lambda s: f"color:{charts.drift_status_color(s)};font-weight:600",
+                subset=["status"])
+            st.dataframe(styled, use_container_width=True, hide_index=True)
             st.caption("PSI compares the last week against the same season in earlier years; "
                        "'insufficient_data' means it cannot tell, not that there is no drift.")
 
@@ -203,6 +306,11 @@ def main() -> None:
                 st.write(f"- {err}")
         else:
             st.success("No issues recorded this run.")
+
+    st.divider()
+    st.caption("Demo project, not an official forecast. Weather and air-quality data from "
+               "Open-Meteo (open-meteo.com); values shown are 24-hour model estimates and can "
+               "be wrong, with low-confidence targets labelled.")
 
 
 if __name__ == "__main__":

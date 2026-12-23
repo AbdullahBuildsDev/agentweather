@@ -15,7 +15,7 @@ A short daily log of what was done and how far the project has come. See
 | Backfill | Done (local Parquet) |
 | EDA | Done |
 | Feature engineering | Done |
-| Models + evaluation | Done (val-selected, test-reported, refit; honest 14/16, 7 low-skill) |
+| Models + evaluation | Done (three families compared: classical champion + deep/statistical benchmarks; val-selected, test-reported, refit; honest 14/16, 7 low-skill) |
 | Explainability | Done (SHAP; robust to dropped columns) |
 | Feature store + registry | Done (Hopsworks + local fallback) |
 | Inference path | Done (champion -> baseline fallback -> empty+flag, never invented) |
@@ -23,10 +23,59 @@ A short daily log of what was done and how far the project has come. See
 | Automation: hourly ingestion | Live (GitHub Actions, verified); fails loud on cloud outage |
 | Automation: daily training | Runnable in CI (reads store, mirrors champions, artifact) |
 | Collect -> learn loop | Connected (raw group seeded from backfill, then grown by live rows) |
-| Dashboard | Done (Streamlit: forecasts, alerts, report, skill, SHAP, drift, health) |
+| Dashboard | Done (Streamlit: forecasts, alerts, report, skill, SHAP, drift, health); public-page correctness/honesty hardening done |
 | Report | Draft |
 
 ## Log
+
+### 2026-12-23 - Day 8 (dashboard correctness and honesty hardening)
+Worked through an audit of the dashboard for public deploy and fixed the real issues so the
+page cannot mislead a visitor:
+- **Alert colours were wrong.** Severities are advisory / warning / severe, but only
+  "warning" was a colour key, so advisory and severe rendered grey. Added a severity colour
+  map (amber / orange / red).
+- **"No alerts" could be a false all-clear.** The green banner now shows only on a genuine
+  all-clear; a missing or unusable forecast says "alerts unavailable", and a stale one adds a
+  caveat.
+- **Freshness is shown, not frozen.** The page reads `snapshot_at` and shows "Updated N ago",
+  and warns when the snapshot is over 3 hours old (the pipeline may have stopped) - instead of
+  a value frozen at generation time.
+- **The live fallback is guarded** so a deploy without a backend shows a message, not a
+  traceback, and the committed snapshot is tried even when a `SNAPSHOT_URL` is set but fails.
+- **Card accent** now follows the selected city (it always used the Islamabad colour).
+- **Full US-AQI scale.** AQI colour bands now cover all six official bands through hazardous
+  (Lahore's winter smog reaches ~500), with the category name on the card; the old scale
+  stopped at red.
+- **Plain language for a public page**: model names ("linear model", "neural net"), a compass
+  bearing on wind direction, "low confidence" instead of "low-skill", a sortable numeric
+  comparison table, coloured drift statuses, and a footer disclaimer with Open-Meteo
+  attribution. Snapshot-sourced text is HTML-escaped.
+- **Stale SHAP fixed at the root.** The explainability report had drifted from the champions
+  (it is in no workflow). The training pipeline now regenerates it with each run, and the tab
+  warns if the explained model ever differs from the current champion, and the committed
+  report is regenerated from the current champions. SHAP covers the 13 targets that have a
+  promoted model; the other 3 (one precipitation, two wind-direction) do not beat the
+  baseline, so they fall back to naive persistence and have no model to explain. Removed the
+  dead top-level dashboard stub; README points at `streamlit_app.py`.
+- Suite 86 green, `ruff` clean.
+
+### 2026-12-20 - Day 5 (three model families for the comparison)
+The brief requires training and evaluating at least three model families (statistical,
+classical ML, deep learning) against the naive baseline; only the classical family (Ridge,
+Random Forest) was wired. Added the missing two as benchmarks scored on the identical test
+window, so all three families appear in the metrics report:
+- **Deep learning** (`models/deep.py`): an MLP regressor built as the same leakage-safe
+  pipeline (median impute -> scale -> net), so it uses the same fit/predict interface and
+  needs no new dependency.
+- **Statistical** (`models/statistical.py`): a SARIMAX forecast of each metric from its own
+  recent history, fit on a bounded recent window to stay fast, and defensive - a missing
+  `statsmodels` or a non-converging fit returns None and is reported as unavailable, never a
+  wrong number.
+- Both are benchmarks only: the promotion gate and the production champion stay classical, so
+  inference, SHAP and the live model bundle are unchanged. Each metrics row now carries a
+  `family` column. `statsmodels` added to the training requirements (not the deploy set).
+- Three new model tests (family coverage, SARIMAX forecast, short-series fallback); suite 86
+  green, `ruff` clean.
 
 ### 2026-12-20 - Day 5 (dashboard polish + deploy-ready)
 Reworked the dashboard and made it publishable:

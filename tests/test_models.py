@@ -5,7 +5,14 @@ import pandas as pd
 
 from agentweather.config import settings
 from agentweather.features.build import build_features
-from agentweather.models import baseline, classical, dataset, evaluate
+from agentweather.models import (
+    baseline,
+    classical,
+    dataset,
+    deep,
+    evaluate,
+    statistical,
+)
 from agentweather.pipelines import training_pipeline
 
 
@@ -108,9 +115,31 @@ def test_evaluate_city_metric_selects_reports_and_decides_promotion():
     result = training_pipeline.evaluate_city_metric(_training_frame(), "temperature")
     assert result is not None
     assert result["best_name"] in classical.build_models()
-    assert {r["model"] for r in result["rows"]} == {
-        "baseline", "climatology", *classical.build_models()}
+    # The champion is always chosen from the classical family, but every family is reported:
+    # the two references, classical, and the deep benchmark (statistical too when available).
+    models = {r["model"] for r in result["rows"]}
+    assert {"baseline", "climatology", *classical.build_models(), *deep.build_models()} <= models
+    families = {r["family"] for r in result["rows"]}
+    assert {"reference", "classical", "deep"} <= families
     assert isinstance(result["promote"], bool)
+
+
+def test_statistical_benchmark_forecasts_each_test_row():
+    frame = _training_frame(rows=600)
+    dev, test = dataset.time_split(frame, purge=settings.FORECAST_HORIZON_HOURS)
+    pred = statistical.predict_targets(dev, test, "temperature",
+                                       settings.FORECAST_HORIZON_HOURS)
+    assert pred is not None
+    assert len(pred) == len(test)
+    assert pred.notna().any()
+
+
+def test_statistical_benchmark_unavailable_on_short_series():
+    frame = _training_frame(rows=60)
+    dev, test = dataset.time_split(frame, purge=settings.FORECAST_HORIZON_HOURS)
+    # Too little history to fit: the benchmark is reported unavailable, never a wrong number.
+    assert statistical.predict_targets(dev, test, "temperature",
+                                       settings.FORECAST_HORIZON_HOURS) is None
 
 
 def test_evaluate_uses_angular_error_for_wind_direction():

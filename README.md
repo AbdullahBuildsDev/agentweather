@@ -56,7 +56,7 @@ cp .env.example .env   # then fill in your keys
 python -m agentweather.pipelines.backfill            # build historical training data
 python -m agentweather.pipelines.feature_pipeline    # hourly ingestion + features
 python -m agentweather.pipelines.training_pipeline   # train, evaluate, register best
-streamlit run dashboard/app.py                        # dashboard
+streamlit run streamlit_app.py                        # dashboard
 ```
 
 ## Schedules (GitHub Actions)
