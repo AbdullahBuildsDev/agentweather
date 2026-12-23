@@ -21,8 +21,8 @@ from agentweather.agents.report_agent import report_node
 from agentweather.agents.state import ForecastLedger, new_ledger
 from agentweather.config import settings
 from agentweather.dashboard import snapshot
+from agentweather.monitoring import activity, notify
 from agentweather.monitoring import logging as run_log
-from agentweather.monitoring import notify
 from agentweather.store import model_store
 from agentweather.store.feature_store import FeatureStore
 
@@ -93,11 +93,22 @@ def publish_snapshot(ledger: dict, store: FeatureStore) -> None:
     target = os.getenv("SNAPSHOT_OUT")
     if not target:
         return
+    extras = {
+        "history": lambda: snapshot.history_rows(store.read(settings.FG_FORECASTS),
+                                                 persist.forecast_rows(ledger)),
+        "observed": lambda: snapshot.observed_rows(store.read(settings.FG_RAW)),
+        "activity": lambda: activity.summarize(
+            run_log.read_log(settings.FG_AGENT_CALLS, store=store),
+            run_log.read_log(settings.FG_FAILURE_LOG, store=store)),
+    }
+    for key, build in extras.items():
+        try:
+            ledger[key] = build()
+        except Exception as exc:  # noqa: BLE001 - one missing panel must not lose the snapshot
+            print(f"::warning title=Snapshot {key} skipped::{type(exc).__name__}: {exc}")
     try:
-        ledger["history"] = snapshot.history_rows(store.read(settings.FG_FORECASTS),
-                                                  persist.forecast_rows(ledger))
         snapshot.write_snapshot(ledger, Path(target))
-        print(f"snapshot written to {target} ({len(ledger['history'])} history row(s))")
+        print(f"snapshot written to {target} ({len(ledger.get('history', []))} history row(s))")
     except Exception as exc:  # noqa: BLE001 - keep the run green, the forecasts are stored
         print(f"::warning title=Snapshot not written::{type(exc).__name__}: {exc}")
 

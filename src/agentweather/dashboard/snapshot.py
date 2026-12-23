@@ -50,6 +50,19 @@ def history_rows(stored: pd.DataFrame | None, current: pd.DataFrame | None = Non
     return json.loads(frame.to_json(orient="records"))
 
 
+def observed_rows(raw: pd.DataFrame | None,
+                  days: int = settings.SNAPSHOT_HISTORY_DAYS + 2) -> list[dict]:
+    """The latest observed values per city, so the dashboard can score past forecasts."""
+    if raw is None or raw.empty:
+        return []
+    cols = ["city", "timestamp", *[m for m in settings.TARGET_METRICS if m in raw.columns]]
+    frame = raw[cols].copy()
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=True)
+    frame = frame[frame["timestamp"] >= frame["timestamp"].max() - pd.Timedelta(days=days)]
+    frame["timestamp"] = frame["timestamp"].map(lambda t: t.isoformat())
+    return json.loads(frame.to_json(orient="records"))
+
+
 def load_snapshot(source: str | Path) -> dict | None:
     """Load a snapshot from a URL or a file path; return None if it cannot be read."""
     text = _fetch(source)

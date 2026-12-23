@@ -570,3 +570,15 @@ value can propagate.
   `model-reports` branch and the dashboard reads them there, so the explainability tab
   follows the current champions. The committed files stay as the fallback.
 - The manual ingestion workflow uses the same versioned buffer name as the hourly one.
+
+## Dashboard accuracy and activity views
+- The trend tab now scores past forecasts against what was observed at the hour they were
+  made for: a forecast-vs-observed line per metric and a table of the number of forecasts
+  scored, mean absolute error and bias per metric (wind direction errors wrap the compass).
+  The first forecasts become scorable a day after the hourly runs started.
+- New Agent activity tab: LLM calls per day (usable and failed), median latency, template
+  fallbacks and a per-agent table, summarised from the call and failure logs over 14 days.
+- Alerts are grouped into General public, Sensitive groups and Outdoor workers tabs, with the
+  strongest first and each card tinted by severity.
+- The snapshot carries the observed values and the activity summary. Each section is built
+  on its own, so one failing read leaves the others and the forecasts intact.

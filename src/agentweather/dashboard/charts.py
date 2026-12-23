@@ -155,6 +155,99 @@ def history_figure(history: pd.DataFrame, metric: str) -> go.Figure | None:
     return _base_layout(fig)
 
 
+def _error(forecast: pd.Series, actual: pd.Series, metric: str) -> pd.Series:
+    """Forecast minus actual; a wind direction error wraps around the compass."""
+    diff = forecast - actual
+    return (diff + 180) % 360 - 180 if metric == "wind_direction" else diff
+
+
+def forecast_vs_actual(history: pd.DataFrame, observed: pd.DataFrame, city_key: str,
+                       metric: str) -> pd.DataFrame:
+    """Forecasts for one city and metric beside what was later observed at the target time.
+
+    Only forecasts whose target hour has been observed are kept. Columns: time, forecast,
+    actual, error.
+    """
+    empty = pd.DataFrame(columns=["time", "forecast", "actual", "error"])
+    if (history is None or history.empty or observed is None or observed.empty
+            or metric not in history.columns or metric not in observed.columns):
+        return empty
+    f = history[history["city"] == city_key][["timestamp", metric]].copy()
+    o = observed[observed["city"] == city_key][["timestamp", metric]].copy()
+    f["timestamp"] = pd.to_datetime(f["timestamp"], utc=True)
+    o["timestamp"] = pd.to_datetime(o["timestamp"], utc=True)
+    joined = f.merge(o, on="timestamp", suffixes=("_f", "_a")).dropna()
+    if joined.empty:
+        return empty
+    joined = joined.sort_values("timestamp")
+    out = pd.DataFrame({"time": joined["timestamp"], "forecast": joined[f"{metric}_f"],
+                        "actual": joined[f"{metric}_a"]})
+    out["error"] = _error(out["forecast"], out["actual"], metric)
+    return out.reset_index(drop=True)
+
+
+def forecast_error_table(history: pd.DataFrame, observed: pd.DataFrame,
+                         city_key: str) -> pd.DataFrame:
+    """Per metric: how many forecasts were scored, their mean absolute error and bias."""
+    rows = []
+    for metric in settings.TARGET_METRICS:
+        frame = forecast_vs_actual(history, observed, city_key, metric)
+        if frame.empty:
+            continue
+        rows.append({"metric": f"{metric.replace('_', ' ')}{unit(metric)}",
+                     "forecasts scored": len(frame),
+                     "mean abs error": round(float(frame["error"].abs().mean()), 2),
+                     "bias (forecast - actual)": round(float(frame["error"].mean()), 2)})
+    return pd.DataFrame(rows)
+
+
+def forecast_actual_figure(frame: pd.DataFrame, metric: str) -> go.Figure | None:
+    """Forecast and observed value of one metric at the same target hours."""
+    if frame is None or frame.empty:
+        return None
+    fig = go.Figure()
+    fig.add_scatter(x=frame["time"], y=frame["actual"], mode="lines", name="Observed",
+                    line={"color": TEXT_PRIMARY, "width": 2})
+    fig.add_scatter(x=frame["time"], y=frame["forecast"], mode="lines+markers",
+                    name="Forecast made 24h earlier",
+                    line={"color": MAGNITUDE_HUE, "width": 2, "dash": "dot"},
+                    marker={"size": 6})
+    fig.update_layout(yaxis_title=f"{metric.replace('_', ' ')}{unit(metric)}")
+    return _base_layout(fig)
+
+
+def activity_figure(daily: list[dict]) -> go.Figure | None:
+    """LLM calls per day, split into usable and failed, with the template fallbacks."""
+    if not daily:
+        return None
+    frame = pd.DataFrame(daily)
+    fig = go.Figure()
+    fig.add_bar(x=frame["day"], y=frame["ok"], name="Usable", marker_color=STATUS_COLORS["good"])
+    fig.add_bar(x=frame["day"], y=frame["failed"], name="Failed",
+                marker_color=SEVERITY_COLORS["severe"])
+    fig.add_scatter(x=frame["day"], y=frame["template_fallbacks"], mode="lines+markers",
+                    name="Template fallbacks", line={"color": SEVERITY_COLORS["advisory"]})
+    fig.update_layout(barmode="stack", yaxis_title="calls per day")
+    return _base_layout(fig, height=300)
+
+
+def activity_totals(activity: dict) -> dict:
+    """Headline numbers for the activity panel from the published summary."""
+    daily = activity.get("daily") or []
+    calls = sum(d["calls"] for d in daily)
+    ok = sum(d["ok"] for d in daily)
+    weights = [(d["median_latency_ms"], d["calls"]) for d in daily
+               if d.get("median_latency_ms") is not None]
+    latency = (sum(v * w for v, w in weights) / sum(w for _, w in weights)) if weights else None
+    return {"calls": calls, "success_rate": (ok / calls) if calls else None,
+            "latency_ms": latency,
+            "fallbacks": sum(d["template_fallbacks"] for d in daily)}
+
+
+AUDIENCES = {"public": "General public", "sensitive": "Sensitive groups",
+             "outdoor_workers": "Outdoor workers"}
+
+
 def city_map_figure(ledger: dict, metric: str = "aqi") -> go.Figure | None:
     """The two cities on a map, each marker coloured by its forecast value."""
     forecasts = ledger.get("forecasts", {})

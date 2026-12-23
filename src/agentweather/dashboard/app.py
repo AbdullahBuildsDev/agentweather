@@ -218,22 +218,35 @@ def _eda_tab(city_key: str) -> None:
         st.plotly_chart(corr, width="stretch")
 
 
+def _alert_card(a: dict) -> None:
+    colour = charts.SEVERITY_COLORS.get(a.get("severity"), "#666666")
+    skill = " (low confidence)" if a.get("low_skill") else ""
+    severity = html.escape(str(a.get("severity", "")).upper())
+    message = html.escape(str(a.get("message", "")))
+    if a.get("detail"):
+        message += f" ({html.escape(str(a['detail']))})"
+    metric = html.escape(str(a.get("metric", "")).replace("_", " "))
+    st.markdown(
+        f"<div style='border-left:6px solid {colour};padding:10px 14px;margin:8px 0;"
+        f"background:{colour}14;border-radius:4px'><b style='color:{colour}'>{severity}</b>"
+        f" ({metric}): {message}"
+        f"<span style='color:#666'>{skill}</span></div>",
+        unsafe_allow_html=True)
+
+
 def _alerts_panel(alerts: list[dict], city_key: str, forecast: dict | None) -> None:
     city_alerts = [a for a in alerts if a.get("city") == city_key]
     if city_alerts:
-        for a in city_alerts:
-            colour = charts.SEVERITY_COLORS.get(a.get("severity"), "#666666")
-            skill = " · low confidence" if a.get("low_skill") else ""
-            severity = html.escape(str(a.get("severity", "")).upper())
-            message = html.escape(str(a.get("message", "")))
-            if a.get("detail"):
-                message += f" ({html.escape(str(a['detail']))})"
-            audience = html.escape(str(a.get("audience", "")))
-            st.markdown(
-                f"<div style='border-left:4px solid {colour};padding:8px 12px;margin:6px 0;"
-                f"background:rgba(0,0,0,0.03)'><b>{severity}</b> — {message} "
-                f"<span style='color:#666'>({audience}{skill})</span></div>",
-                unsafe_allow_html=True)
+        labels = [f"{name} ({sum(1 for a in city_alerts if a.get('audience') == key)})"
+                  for key, name in charts.AUDIENCES.items()]
+        for tab, key in zip(st.tabs(labels), charts.AUDIENCES, strict=True):
+            with tab:
+                mine = [a for a in city_alerts if a.get("audience") == key]
+                mine.sort(key=lambda a: -settings.SEVERITY_RANK.get(a.get("severity"), 0))
+                if not mine:
+                    st.caption("No alerts for this group.")
+                for a in mine:
+                    _alert_card(a)
         return
     # No alerts listed: say whether that is a genuine all-clear or that the alert rules could
     # not run, so an empty list is never shown as a false all-clear.
@@ -286,9 +299,9 @@ def main() -> None:
         _forecast_cards(forecast, city_key)
 
     tabs = st.tabs(["Compare & map", "Trend", "Report & alerts", "EDA",
-                    "Model skill", "Explainability", "Drift", "Health"])
+                    "Model skill", "Explainability", "Drift", "Agent activity", "Health"])
     (tab_compare, tab_trend, tab_report, tab_eda,
-     tab_skill, tab_shap, tab_drift, tab_health) = tabs
+     tab_skill, tab_shap, tab_drift, tab_activity, tab_health) = tabs
 
     with tab_compare:
         st.subheader("Both cities, next 24 hours")
@@ -310,6 +323,25 @@ def main() -> None:
                 st.plotly_chart(fig, width="stretch")
             else:
                 st.info("Not enough history for this metric yet.")
+        st.subheader("Forecast vs what happened")
+        observed = pd.DataFrame(ledger.get("observed") or [])
+        scored = charts.forecast_error_table(history, observed, city_key)
+        if scored.empty:
+            st.info("No forecast has been scored yet. A forecast is scored once the hour it "
+                    "was made for has been observed, so the first ones appear a day after "
+                    "the hourly runs start.")
+        else:
+            pick = st.selectbox("Metric", settings.TARGET_METRICS, key="accuracy_metric",
+                                format_func=_label)
+            fig = charts.forecast_actual_figure(
+                charts.forecast_vs_actual(history, observed, city_key, pick), pick)
+            if fig is None:
+                st.info(f"No scored forecasts for {_label(pick).lower()} yet.")
+            else:
+                st.plotly_chart(fig, width="stretch")
+            st.caption(f"{city_name}: each forecast was made 24 hours before the hour it is "
+                       "compared with. Error is forecast minus observed.")
+            st.dataframe(scored, width="stretch", hide_index=True)
 
     with tab_report:
         st.subheader("Alerts")
@@ -388,6 +420,27 @@ def main() -> None:
         else:
             st.dataframe(events, width="stretch", hide_index=True)
 
+    with tab_activity:
+        activity = ledger.get("activity") or {}
+        totals = charts.activity_totals(activity)
+        if not totals["calls"]:
+            st.info("No LLM calls in the published activity summary yet.")
+        else:
+            a1, a2, a3, a4 = st.columns(4)
+            a1.metric("LLM calls (14 days)", totals["calls"])
+            a2.metric("Usable replies", f"{totals['success_rate']:.0%}")
+            a3.metric("Median latency",
+                      "n/a" if totals["latency_ms"] is None else f"{totals['latency_ms'] / 1000:.1f} s")
+            a4.metric("Template fallbacks", totals["fallbacks"])
+            fig = charts.activity_figure(activity.get("daily") or [])
+            if fig is not None:
+                st.plotly_chart(fig, width="stretch")
+            st.caption("A template fallback is a report written from the numbers alone because "
+                       "the LLM was unavailable or changed a number. Alerts always come from "
+                       "fixed rules, not the LLM.")
+            by_agent = pd.DataFrame(activity.get("by_agent") or [])
+            if not by_agent.empty:
+                st.dataframe(by_agent, width="stretch", hide_index=True)
     with tab_health:
         errors = ledger.get("errors", [])
         failures = charts.failures_table(_log_frame(ledger, settings.FG_FAILURE_LOG))
