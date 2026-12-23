@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: write      # lets the drift agent start an extra training run
 
 concurrency:
   group: agents
@@ -30,3 +31,6 @@ jobs:
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
           HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          # Drift response: dispatch the training workflow when drift calls for it.
+          RETRAIN_ON_DRIFT: "1"
+          GITHUB_TOKEN: ${{ github.token }}

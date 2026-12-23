@@ -103,7 +103,15 @@ LLM_TIMEOUT_SECONDS = 30
 
 # --- Drift thresholds ---------------------------------------------------------
 PSI_THRESHOLD = 0.2
+# Model drift: recent forecast error above this multiple of the champion's registered
+# hold-out error counts as drift. Needs a minimum number of forecast/observation pairs.
 MODEL_DRIFT_FACTOR = 1.5
+MODEL_DRIFT_MIN_PAIRS = 24
+MODEL_DRIFT_WINDOW_DAYS = 7
+# Drift response: one run's drift asks for an extra training run when any champion's error
+# drifted, or when at least this many metrics of one city drifted in distribution.
+RETRAIN_MIN_DRIFTED_METRICS = 3
+RETRAIN_COOLDOWN_HOURS = 24      # do not ask again while an earlier request is this recent
 
 # A target whose best model scores below this R2 on the hold-out is reported as
 # low-skill: it may beat persistence on error yet explain little, so its forecasts are

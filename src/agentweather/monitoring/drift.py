@@ -1,4 +1,8 @@
-"""Data-drift detection with the Population Stability Index (PSI).
+"""Drift detection: data drift (PSI) and model drift (recent error against expected error).
+
+Data drift
+----------
+Data drift uses the Population Stability Index (PSI).
 
 PSI compares a reference distribution (older history) with a current one (recent data)
 across quantile bins. A single fixed cut-off such as 0.2 does not suit hourly weather: one
@@ -12,6 +16,14 @@ the rest of the reference. Drift is flagged only when the current PSI exceeds bo
 ``settings.PSI_THRESHOLD`` and the upper tail of those ordinary scores. A real change in the
 distribution still stands far outside that tail. When the reference is too short or too flat
 to calibrate, the result is ``insufficient_data`` rather than a false "no drift".
+
+Model drift
+-----------
+A champion registered with a hold-out error is expected to keep roughly that error in
+production. ``model_drift`` scores the forecasts it actually made against what was observed
+24 hours later and flags drift when the recent RMSE exceeds ``settings.MODEL_DRIFT_FACTOR``
+times the registered one. Too few matched forecast/observation pairs is reported as
+``insufficient_data``.
 """
 
 from __future__ import annotations
@@ -20,6 +32,7 @@ import numpy as np
 import pandas as pd
 
 from agentweather.config import settings
+from agentweather.models import evaluate
 
 _MIN_SAMPLES = 50
 MIN_NULL_WINDOWS = 8        # fewest reference windows needed to calibrate a threshold
@@ -100,4 +113,44 @@ def data_drift(reference: pd.DataFrame, current: pd.DataFrame,
         limit = max(settings.PSI_THRESHOLD, threshold)
         out[metric] = {"psi": round(value, 4), "threshold": round(limit, 4),
                        "status": "drift" if value > limit else "ok"}
+    return out
+
+
+def model_drift(forecasts: pd.DataFrame, observed: pd.DataFrame,
+                expected_rmse: dict[str, float]) -> dict[str, dict]:
+    """Recent forecast error against the registered champion error, per metric.
+
+    ``forecasts`` holds the stored forecasts (``timestamp`` is the time forecast for, one
+    column per metric and a ``<metric>_model`` column naming the model that produced it);
+    ``observed`` holds the later observations. Only forecasts made by a champion count, since
+    the registered error describes the champion, not the persistence fallback.
+    """
+    out: dict[str, dict] = {}
+    if forecasts is None or forecasts.empty or observed.empty:
+        forecasts = pd.DataFrame(columns=["timestamp"])
+    obs = observed.assign(timestamp=pd.to_datetime(observed["timestamp"], utc=True))
+    cutoff = None
+    if not obs.empty:
+        cutoff = obs["timestamp"].max() - pd.Timedelta(days=settings.MODEL_DRIFT_WINDOW_DAYS)
+
+    for metric, expected in expected_rmse.items():
+        entry = {"recent_rmse": None, "expected_rmse": round(float(expected), 4), "ratio": None,
+                 "n": 0, "threshold": settings.MODEL_DRIFT_FACTOR, "status": "insufficient_data"}
+        model_col = f"{metric}_model"
+        if metric in forecasts.columns and metric in obs.columns and cutoff is not None:
+            made = forecasts.assign(timestamp=pd.to_datetime(forecasts["timestamp"], utc=True))
+            if model_col in made.columns:
+                made = made[made[model_col].notna() & (made[model_col] != "baseline")]
+            pairs = made[["timestamp", metric]].merge(
+                obs[["timestamp", metric]], on="timestamp", suffixes=("_forecast", "_observed"))
+            pairs = pairs.dropna()
+            pairs = pairs[pairs["timestamp"] >= cutoff]
+            entry["n"] = len(pairs)
+            if len(pairs) >= settings.MODEL_DRIFT_MIN_PAIRS and expected > 0:
+                recent = evaluate.scores(pairs[f"{metric}_observed"], pairs[f"{metric}_forecast"],
+                                         metric in settings.CIRCULAR_METRICS)["rmse"]
+                ratio = recent / float(expected)
+                entry.update(recent_rmse=round(recent, 4), ratio=round(ratio, 3),
+                             status="drift" if ratio > settings.MODEL_DRIFT_FACTOR else "ok")
+        out[metric] = entry
     return out

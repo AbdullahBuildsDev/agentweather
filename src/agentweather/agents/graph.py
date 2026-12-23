@@ -57,6 +57,10 @@ def main() -> None:
     for err in errors:
         print(f"  ! {err}")
 
+    # Tell the team: a workflow warning shows on the run page and in its notifications.
+    if ledger.get("drift_notice"):
+        print(f"::warning title=Drift detected::{ledger['drift_notice']}")
+
     # Persist the run's logs before anything can end the run: a run that produced no forecast
     # is exactly the one whose failures must be kept.
     store = FeatureStore()
