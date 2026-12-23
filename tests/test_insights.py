@@ -113,3 +113,12 @@ def test_one_failing_section_does_not_lose_the_snapshot(tmp_path, monkeypatch):
     saved = json.loads(target.read_text())
     assert "observed" not in saved and saved["activity"] == {"daily": [], "by_agent": []}
     assert "history" in saved
+
+
+def test_the_next_scoring_time_is_the_first_target_not_yet_observed():
+    first = charts.next_scoring_time(_history(), _observed(), "lahore")
+    assert first == pd.Timestamp("2026-12-24T03:00:00Z")
+    later = _observed().iloc[:0]
+    assert charts.next_scoring_time(_history(), later, "lahore") == pd.Timestamp(
+        "2026-12-24T01:00:00Z")
+    assert charts.next_scoring_time(pd.DataFrame(), _observed(), "lahore") is None

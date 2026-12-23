@@ -186,6 +186,19 @@ def forecast_vs_actual(history: pd.DataFrame, observed: pd.DataFrame, city_key: 
     return out.reset_index(drop=True)
 
 
+def next_scoring_time(history: pd.DataFrame, observed: pd.DataFrame,
+                      city_key: str) -> pd.Timestamp | None:
+    """The target hour of the earliest forecast that has not been observed yet, if any."""
+    if history is None or history.empty:
+        return None
+    targets = pd.to_datetime(history.loc[history["city"] == city_key, "timestamp"], utc=True)
+    if observed is not None and not observed.empty:
+        seen = pd.to_datetime(observed.loc[observed["city"] == city_key, "timestamp"], utc=True)
+        if not seen.empty:
+            targets = targets[targets > seen.max()]
+    return None if targets.empty else targets.min()
+
+
 def forecast_error_table(history: pd.DataFrame, observed: pd.DataFrame,
                          city_key: str) -> pd.DataFrame:
     """Per metric: how many forecasts were scored, their mean absolute error and bias."""

@@ -327,9 +327,16 @@ def main() -> None:
         observed = pd.DataFrame(ledger.get("observed") or [])
         scored = charts.forecast_error_table(history, observed, city_key)
         if scored.empty:
-            st.info("No forecast has been scored yet. A forecast is scored once the hour it "
-                    "was made for has been observed, so the first ones appear a day after "
-                    "the hourly runs start.")
+            first = charts.next_scoring_time(history, observed, city_key)
+            if first is None:
+                st.info("No forecast has been scored yet. A forecast is scored once the hour "
+                        "it was made for has been observed.")
+            else:
+                wait = max((first - pd.Timestamp.now(tz="UTC")).total_seconds() / 3600, 0)
+                st.info(f"No forecast has been scored yet. The first one is for "
+                        f"{first.tz_convert(PKT).strftime('%d %b %H:%M')} PKT and will be "
+                        f"scored once that hour has been observed, in about {wait:.0f} "
+                        f"hour(s). This view fills in as the hourly runs continue.")
         else:
             pick = st.selectbox("Metric", settings.TARGET_METRICS, key="accuracy_metric",
                                 format_func=_label)
