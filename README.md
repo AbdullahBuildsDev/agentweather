@@ -15,3 +15,8 @@ Backed up: 2026-12-24
 - `data/processed/lahore.parquet` — 26,328 rows (lahore: 26,328), 2023-12-14 to 2026-12-14
 - `data/raw/islamabad.parquet` — 26,427 rows (islamabad: 26,427), 2023-12-14 to 2026-12-19
 - `data/raw/lahore.parquet` — 26,427 rows (lahore: 26,427), 2023-12-14 to 2026-12-19
+- `models/model_artifacts.tar.gz` — the champion model files (14 models + registry.json), gzip-compressed.
+
+## Restore
+- Data: read each Parquet file and write it back into the feature store.
+- Models: `tar xzf models/model_artifacts.tar.gz` from the repo root to recreate `models/artifacts/`.
