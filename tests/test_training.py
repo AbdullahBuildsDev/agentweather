@@ -1,6 +1,8 @@
 """Training-data sourcing, freshness and model-store fallback checks (offline)."""
 
+import numpy as np
 import pandas as pd
+import pytest
 
 from agentweather.config import settings
 from agentweather.pipelines import bootstrap, training_data, training_pipeline
@@ -24,12 +26,15 @@ class _FakeStore:
     cloud_expected = False
     cloud_available = False
 
-    def __init__(self, frame):
+    def __init__(self, frame, groups=None):
         self._frame = frame
+        self._groups = groups or {}
         self.writes = {}
 
     def read(self, name):
-        return self._frame
+        if name in self._groups:
+            return self._groups[name]
+        return None if name == settings.FG_TRAINING else self._frame
 
     def write(self, name, frame, description=""):
         self.writes[name] = frame
@@ -133,3 +138,116 @@ def test_run_publishes_on_first_run_bootstrap(tmp_path, monkeypatch):
     publish_ok, saved = _run_with_restore(tmp_path, monkeypatch, "missing")
     assert publish_ok is True
     assert saved is True
+
+
+# --- engineered features and targets come from the store ----------------------------
+
+@pytest.fixture(autouse=False)
+def offline(monkeypatch):
+    """Enough history that nothing regenerates, and a backfill that fails the test if called."""
+    monkeypatch.setattr(training_data, "MIN_RAW_ROWS_PER_CITY", 100)
+
+    def no_backfill(*args, **kwargs):
+        raise AssertionError("the backfill must not run in this test")
+
+    monkeypatch.setattr(training_data.backfill, "run_backfill", no_backfill)
+
+
+def _walk_raw(city: str, seed: int, hours: int = 900) -> pd.DataFrame:
+    """Hourly raw rows with gaps and an invalid value, ending at the current hour."""
+    rng = np.random.default_rng(seed)
+    idx = pd.date_range(end=pd.Timestamp.now(tz="UTC").floor("h"), periods=hours, freq="h")
+    data = {"timestamp": idx, "city": city}
+    for metric in settings.TARGET_METRICS:
+        data[metric] = 20 + np.cumsum(rng.normal(0, 0.4, hours))
+        data[f"{metric}_source"] = "openmeteo_forecast"
+    frame = pd.DataFrame(data)
+    frame["humidity"] = frame["humidity"].clip(0, 100)
+    frame["wind_direction"] = frame["wind_direction"] % 360
+    frame.loc[[100, 101, 102, 103, 104, 105, 400, 401], "temperature"] = np.nan   # gaps
+    frame.loc[600, "humidity"] = 999.0                                            # invalid
+    return frame
+
+
+def _both_cities() -> pd.DataFrame:
+    return pd.concat([_walk_raw("islamabad", 0), _walk_raw("lahore", 1)], ignore_index=True)
+
+
+def _same(a: pd.DataFrame, b: pd.DataFrame) -> None:
+    pd.testing.assert_frame_equal(a.reset_index(drop=True), b[a.columns].reset_index(drop=True),
+                                  check_dtype=False, check_exact=False)
+
+
+def _city(raw: pd.DataFrame, city: str) -> pd.DataFrame:
+    return raw[raw["city"] == city]
+
+
+def test_first_run_rebuilds_from_raw_and_publishes_the_engineered_rows(offline):
+    raw = _both_cities()
+    store = _FakeStore(raw)
+    frames, report = training_data.load_city_training_frames(store=store)
+    for city in ("islamabad", "lahore"):
+        _same(frames[city], training_data.build_features(_city(raw, city), with_targets=True))
+    assert report["features"] == {"islamabad": "rebuilt", "lahore": "rebuilt"}
+    assert len(store.writes[settings.FG_TRAINING]) == len(frames["lahore"])   # last write
+
+
+def test_stored_features_plus_a_recomputed_tail_equal_a_full_rebuild(offline):
+    raw = _both_cities()
+    isb = _city(raw, "islamabad")
+    # The previous run saw the first 800 hours; its newest rows had no target yet.
+    earlier = training_data.build_features(isb.iloc[:800], with_targets=True)
+    store = _FakeStore(raw, {settings.FG_TRAINING: earlier})
+    frames, report = training_data.load_city_training_frames(store=store)
+
+    full = training_data.build_features(isb, with_targets=True)
+    _same(frames["islamabad"], full)                       # identical, features and targets
+    assert report["features"] == {"islamabad": "stored+tail", "lahore": "rebuilt"}
+    # rows that had no target last time have one now
+    assert frames["islamabad"].iloc[790:800]["target_temperature"].notna().any()
+
+
+def test_only_the_refreshed_tail_is_written_back_when_stored_rows_are_reused(offline):
+    raw = _both_cities()
+    earlier = training_data.build_features(_city(raw, "islamabad").iloc[:800], with_targets=True)
+    written = []
+
+    class Recording(_FakeStore):
+        def write(self, name, frame, description=""):
+            written.append((name, frame["city"].iloc[0], len(frame)))
+            return len(frame)
+
+    training_data.load_city_training_frames(
+        store=Recording(raw, {settings.FG_TRAINING: earlier}))
+    sizes = {city: n for name, city, n in written if name == settings.FG_TRAINING}
+    assert sizes["islamabad"] < 400 < sizes["lahore"]      # a tail, against a full publish
+
+
+def test_stored_rows_that_do_not_line_up_with_raw_are_rebuilt(offline):
+    raw = _both_cities()
+    isb = _city(raw, "islamabad")
+    earlier = training_data.build_features(isb.iloc[:800], with_targets=True)
+    full = training_data.build_features(isb, with_targets=True)
+
+    holed = earlier.drop(index=[50, 51, 52])               # a gap in the stored hours
+    out, report = training_data.load_city_training_frames(
+        store=_FakeStore(raw, {settings.FG_TRAINING: holed}))
+    _same(out["islamabad"], full)
+    assert report["features"]["islamabad"] == "rebuilt"
+
+    renamed = earlier.rename(columns={"temperature_lag1": "temp_lag_1"})   # schema changed
+    out, report = training_data.load_city_training_frames(
+        store=_FakeStore(raw, {settings.FG_TRAINING: renamed}))
+    _same(out["islamabad"], full)
+    assert report["features"]["islamabad"] == "rebuilt"
+
+
+def test_a_failed_write_back_does_not_fail_training(offline):
+    store = _FakeStore(_both_cities())
+
+    def broken(name, frame, description=""):
+        raise OSError("quota")
+
+    store.write = broken
+    frames, _ = training_data.load_city_training_frames(store=store)
+    assert not frames["islamabad"].empty

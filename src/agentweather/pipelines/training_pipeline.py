@@ -265,6 +265,7 @@ def main() -> None:
     stale = " - STALE, check hourly ingestion" if freshness["stale"] else ""
     print(f"Training data freshness: newest {freshness['newest']} "
           f"({freshness['age_days']} days old){stale}")
+    print(f"Engineered features: {freshness.get('features', {})}")
 
     if not publish_ok:
         print("ERROR: champions were not published to the cloud registry (restore failed); "
