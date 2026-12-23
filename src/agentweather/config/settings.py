@@ -126,38 +126,94 @@ METRIC_UNITS = {
 }
 
 # --- Alert rules --------------------------------------------------------------
-# Fixed hazard thresholds the alert agent applies to a forecast value. Each rule names
-# the metric, the inclusive lower bound that triggers it, a severity, the audience it
-# concerns, and a plain-language message. Rules are data, never invented at run time, and
-# the agent emits an alert only when a real forecast value crosses a threshold.
+# Fixed hazard thresholds the alert agent applies to a forecast value. Each rule names the
+# metric, the value that triggers it (inclusive; "above" or "below"), a severity, the one
+# audience it is written for, and a plain-language message. A hazard can have a rule per
+# audience (public, sensitive groups, outdoor workers), so the same forecast can produce one
+# alert for each group it affects. Rules are data, never invented at run time, and an alert is
+# emitted only when a real forecast value crosses a threshold.
+#
+# Wind direction has no rule of its own: a bearing is not a hazard by itself. It is attached
+# to the wind-speed alerts instead, so a strong-wind alert says where the wind comes from.
 @dataclass(frozen=True)
 class AlertRule:
     metric: str
-    at_or_above: float
+    threshold: float
     severity: str          # "advisory" | "warning" | "severe"
     audience: str          # "public" | "sensitive" | "outdoor_workers"
     message: str
+    direction: str = "above"   # "above": value >= threshold; "below": value <= threshold
 
+
+SEVERITY_RANK = {"advisory": 1, "warning": 2, "severe": 3}
 
 ALERT_RULES: list[AlertRule] = [
+    # Air quality (US AQI)
     AlertRule("aqi", 101, "advisory", "sensitive",
               "Air quality is unhealthy for sensitive groups; limit prolonged exertion."),
     AlertRule("aqi", 151, "warning", "public",
               "Air quality is unhealthy; everyone should reduce outdoor exertion."),
+    AlertRule("aqi", 151, "warning", "sensitive",
+              "Air quality is unhealthy; sensitive groups should stay indoors where possible."),
+    AlertRule("aqi", 151, "advisory", "outdoor_workers",
+              "Unhealthy air; outdoor workers should limit heavy exertion and wear a mask."),
     AlertRule("aqi", 201, "severe", "public",
               "Air quality is very unhealthy; avoid outdoor activity."),
+    AlertRule("aqi", 201, "severe", "sensitive",
+              "Air quality is very unhealthy; sensitive groups should stay indoors."),
+    AlertRule("aqi", 201, "severe", "outdoor_workers",
+              "Very unhealthy air; suspend strenuous outdoor work."),
+    # Heat
     AlertRule("temperature", 36, "advisory", "outdoor_workers",
               "High heat; outdoor workers should take shade and water breaks."),
+    AlertRule("temperature", 36, "advisory", "sensitive",
+              "High heat; the elderly, children and people with heart or lung conditions "
+              "should stay cool."),
     AlertRule("temperature", 40, "warning", "public",
               "Extreme heat; avoid sun exposure during peak hours."),
+    AlertRule("temperature", 40, "warning", "outdoor_workers",
+              "Extreme heat; move outdoor work to the cooler hours of the day."),
+    # Cold
+    AlertRule("temperature", 3, "advisory", "outdoor_workers",
+              "Cold conditions; outdoor workers should dress in layers and limit exposure.",
+              direction="below"),
+    AlertRule("temperature", 3, "advisory", "sensitive",
+              "Cold conditions; the elderly and young children should stay warm.",
+              direction="below"),
+    AlertRule("temperature", 0, "warning", "public",
+              "Freezing temperatures; protect people, pipes and plants from frost.",
+              direction="below"),
+    # Ultraviolet
     AlertRule("uv_index", 8, "advisory", "public",
               "Very high UV; use sun protection."),
+    AlertRule("uv_index", 8, "advisory", "outdoor_workers",
+              "Very high UV; outdoor workers should cover up and use sunscreen."),
     AlertRule("uv_index", 11, "warning", "public",
               "Extreme UV; minimise midday sun exposure."),
+    AlertRule("uv_index", 11, "warning", "outdoor_workers",
+              "Extreme UV; avoid working in direct sun around midday."),
+    # Wind (speed; the bearing is attached to the alert)
     AlertRule("wind_speed", 40, "advisory", "public",
               "Strong winds; secure loose objects."),
+    AlertRule("wind_speed", 40, "advisory", "outdoor_workers",
+              "Strong winds; take care with work at height and with loose materials."),
+    AlertRule("wind_speed", 60, "warning", "public",
+              "Damaging winds possible; stay away from trees, signs and power lines."),
+    # Rain
     AlertRule("precipitation", 10, "advisory", "public",
               "Heavy rain expected; possible local flooding."),
+    AlertRule("precipitation", 10, "advisory", "outdoor_workers",
+              "Heavy rain expected; outdoor work may be unsafe."),
+    AlertRule("precipitation", 20, "warning", "public",
+              "Very heavy rain expected; flooding is likely in low-lying areas."),
+    AlertRule("precipitation_probability", 85, "advisory", "public",
+              "Rain is very likely; plan for wet conditions."),
+    # Humidity
+    AlertRule("humidity", 90, "advisory", "sensitive",
+              "Very humid air; heat and breathing difficulties are harder to cope with."),
+    AlertRule("humidity", 20, "advisory", "sensitive",
+              "Very dry air; drink water and protect eyes, skin and airways.",
+              direction="below"),
 ]
 
 # --- Feature groups -----------------------------------------------------------

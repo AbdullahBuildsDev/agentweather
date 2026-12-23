@@ -69,16 +69,68 @@ def test_inference_never_invents_a_missing_metric(tmp_path):
 
 # --- alerts -------------------------------------------------------------------
 
-def test_alert_keeps_only_the_strongest_rule_per_metric():
-    state = {"forecasts": {"islamabad": {"metrics": {
-        "aqi": {"value": 160.0, "low_skill": False},
-        "temperature": {"value": 20.0, "low_skill": False},
-    }}}}
-    alerts = alert_agent.alert_node(state)["alerts"]
-    aqi_alerts = [a for a in alerts if a["metric"] == "aqi"]
-    assert len(aqi_alerts) == 1
-    assert aqi_alerts[0]["severity"] == "warning"   # 160 >= 151, below the 201 severe rule
+def _state(**values):
+    metrics = {m: {"value": v, "low_skill": False} for m, v in values.items()}
+    return {"forecasts": {"islamabad": {"metrics": metrics}}}
+
+
+def _by_audience(alerts, metric):
+    return {a["audience"]: a["severity"] for a in alerts if a["metric"] == metric}
+
+
+def test_alert_keeps_the_strongest_rule_per_metric_and_audience():
+    alerts = alert_agent.alert_node(_state(aqi=160.0, temperature=20.0))["alerts"]
+    # 160 crosses the 101 and 151 rules; each audience keeps its most severe match only,
+    # and nothing reaches the 201 severe rule.
+    assert _by_audience(alerts, "aqi") == {
+        "sensitive": "warning", "public": "warning", "outdoor_workers": "advisory"}
     assert not any(a["metric"] == "temperature" for a in alerts)  # 20C triggers nothing
+
+
+def test_one_hazard_can_alert_several_audiences_at_the_right_severity():
+    alerts = alert_agent.alert_node(_state(aqi=250.0, temperature=41.0))["alerts"]
+    assert set(_by_audience(alerts, "aqi").values()) == {"severe"}
+    assert set(_by_audience(alerts, "aqi")) == {"public", "sensitive", "outdoor_workers"}
+    heat = _by_audience(alerts, "temperature")
+    assert heat["public"] == "warning" and heat["outdoor_workers"] == "warning"
+    assert heat["sensitive"] == "advisory"
+
+
+def test_cold_and_dry_air_trigger_below_threshold_rules():
+    cold = alert_agent.alert_node(_state(temperature=-2.0, humidity=15.0))["alerts"]
+    assert _by_audience(cold, "temperature")["public"] == "warning"       # freezing
+    assert "outdoor_workers" in _by_audience(cold, "temperature")          # cold advisory too
+    assert _by_audience(cold, "humidity") == {"sensitive": "advisory"}     # very dry
+    mild = alert_agent.alert_node(_state(temperature=12.0, humidity=50.0))["alerts"]
+    assert mild == []
+
+
+def test_every_metric_but_the_bearing_has_a_hazard_rule():
+    covered = {r.metric for r in settings.ALERT_RULES}
+    assert covered == set(settings.TARGET_METRICS) - {"wind_direction"}
+    assert {r.audience for r in settings.ALERT_RULES} == {"public", "sensitive",
+                                                          "outdoor_workers"}
+
+
+def test_rain_probability_and_humidity_rules_fire_at_their_thresholds():
+    alerts = alert_agent.alert_node(_state(precipitation_probability=90.0, humidity=95.0))
+    assert _by_audience(alerts["alerts"], "precipitation_probability") == {"public": "advisory"}
+    assert _by_audience(alerts["alerts"], "humidity") == {"sensitive": "advisory"}
+
+
+def test_wind_alert_carries_the_wind_direction():
+    alerts = alert_agent.alert_node(_state(wind_speed=45.0, wind_direction=315.0))["alerts"]
+    wind = [a for a in alerts if a["metric"] == "wind_speed"]
+    assert wind and all(a["detail"] == "from NW (315°)" for a in wind)
+    assert not any(a["metric"] == "wind_direction" for a in alerts)
+
+
+def test_one_bad_value_does_not_drop_the_other_alerts():
+    out = alert_agent.alert_node(_state(aqi=250.0, temperature="oops", uv_index=12.0))
+    assert _by_audience(out["alerts"], "aqi")["public"] == "severe"        # still fires
+    assert _by_audience(out["alerts"], "uv_index")["public"] == "warning"  # still fires
+    assert not any(a["metric"] == "temperature" for a in out["alerts"])
+    assert any("unusable temperature" in e for e in out["errors"])         # and it is recorded
 
 
 def test_alert_skips_metrics_with_no_value():

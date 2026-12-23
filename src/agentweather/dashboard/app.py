@@ -15,6 +15,7 @@ import streamlit as st
 
 from agentweather.config import settings
 from agentweather.dashboard import charts, snapshot
+from agentweather.utils.compass import bearing_name
 
 st.set_page_config(page_title="AgentWeather", page_icon="⛅", layout="wide")
 
@@ -60,15 +61,6 @@ def _freshness(ledger: dict) -> tuple[str, bool]:
     else:
         label = f"{minutes // (60 * 24)}d ago"
     return label, age > pd.Timedelta(hours=3)
-
-
-_COMPASS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
-            "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
-
-
-def _compass(degrees: float) -> str:
-    """16-point compass name for a bearing in degrees."""
-    return _COMPASS[int((degrees % 360) / 22.5 + 0.5) % 16]
 
 
 def _explained_model(importance: pd.DataFrame, city_key: str, metric: str) -> str | None:
@@ -133,7 +125,7 @@ def _forecast_cards(forecast: dict, city_key: str) -> None:
             if value is None:
                 number = "n/a"
             elif metric == "wind_direction":
-                number = f"{_compass(value)} {round(value)}"
+                number = f"{bearing_name(value)} {round(value)}"
             else:
                 number = f"{round(value, 1)}"
             if metric == "aqi":
@@ -165,6 +157,8 @@ def _alerts_panel(alerts: list[dict], city_key: str, forecast: dict | None) -> N
             skill = " · low confidence" if a.get("low_skill") else ""
             severity = html.escape(str(a.get("severity", "")).upper())
             message = html.escape(str(a.get("message", "")))
+            if a.get("detail"):
+                message += f" ({html.escape(str(a['detail']))})"
             audience = html.escape(str(a.get("audience", "")))
             st.markdown(
                 f"<div style='border-left:4px solid {colour};padding:8px 12px;margin:6px 0;"
