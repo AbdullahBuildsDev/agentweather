@@ -1,5 +1,7 @@
 """Training-data sourcing, freshness and model-store fallback checks (offline)."""
 
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -251,3 +253,138 @@ def test_a_failed_write_back_does_not_fail_training(offline):
     store.write = broken
     frames, _ = training_data.load_city_training_frames(store=store)
     assert not frames["islamabad"].empty
+
+
+# --- the model registry gets a new version only when a champion changes ------------
+
+def _published_at(models_dir, days_ago):
+    stamp = (pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=days_ago)).isoformat()
+    (models_dir / model_store.PUBLISHED_FILE).write_text(json.dumps({"published_at": stamp}))
+
+
+def test_publish_decision_rules(tmp_path):
+    decide = training_pipeline._should_publish
+    assert decide("missing", [], [], tmp_path)[0] is True                  # no bundle yet
+    assert decide("restored", ["islamabad/aqi"], [], tmp_path)[0] is True  # a champion changed
+    assert decide("restored", [], [], tmp_path) == (False, "no champion changed")
+    # Re-fitted champions alone wait for the weekly refresh.
+    _published_at(tmp_path, days_ago=2)
+    assert decide("restored", [], ["lahore/aqi"], tmp_path)[0] is False
+    _published_at(tmp_path, days_ago=8)
+    assert decide("restored", [], ["lahore/aqi"], tmp_path)[0] is True
+
+
+def _run_with_results(tmp_path, monkeypatch, results, registered):
+    """Run training with canned per-target results; returns whether a version was published."""
+    frame = pd.DataFrame({"city": ["islamabad"], "timestamp": [pd.Timestamp("2026-01-01", tz="UTC")]})
+    monkeypatch.setattr(training_pipeline.training_data, "load_city_training_frames",
+                        lambda *_a, **_k: ({"islamabad": frame}, {"stale": False}))
+    monkeypatch.setattr(training_pipeline.model_store, "load", lambda *_a, **_k: "restored")
+    monkeypatch.setattr(training_pipeline.registry, "champion_entry",
+                        lambda city, metric, *a, **k: registered.get(metric))
+    monkeypatch.setattr(training_pipeline, "_save_champion", lambda *a, **k: None)
+    monkeypatch.setattr(training_pipeline, "evaluate_city_metric",
+                        lambda frame, metric, champion: results.get(metric))
+    saved = []
+    monkeypatch.setattr(training_pipeline.model_store, "save",
+                        lambda *a, **k: saved.append(1) or True)
+    models = tmp_path / "m"
+    models.mkdir(exist_ok=True)
+    for metric, entry in registered.items():              # the registered artifacts exist
+        (models / f"islamabad__{metric}__{entry['model']}.joblib").write_bytes(b"0")
+    _report, info, ok = training_pipeline.run(models_dir=models, reports_dir=tmp_path / "r")
+    return bool(saved), info["registry"], ok
+
+
+def _result(best, promote):
+    row = {"city": "islamabad", "metric": "x", "model": best, "family": "classical", "rmse": 1.0,
+           "mae": 1.0, "r2": 0.5, "circular": False, "baseline_rmse": 2.0,
+           "climatology_rmse": 2.0, "is_best": True, "beats_baseline": True,
+           "beats_climatology": True, "low_skill": False}
+    return {"rows": [row], "best_name": best, "production": object(), "promote": promote,
+            "chal_rmse": 1.0, "base_rmse": 2.0}
+
+
+def test_a_refit_of_an_unchanged_champion_does_not_create_a_registry_version(tmp_path, monkeypatch):
+    registered = {"aqi": {"model": "ridge", "rmse": 1.0}}
+    (tmp_path / "m").mkdir()
+    _published_at(tmp_path / "m", days_ago=1)                  # the bundle was published yesterday
+    published, why, ok = _run_with_results(
+        tmp_path, monkeypatch, {"aqi": _result("ridge", promote=True)}, registered)
+    assert ok and not published and "no champion changed" in why
+
+
+def test_an_unknown_publish_age_publishes_once_to_start_the_clock(tmp_path, monkeypatch):
+    registered = {"aqi": {"model": "ridge", "rmse": 1.0}}      # no published.json yet
+    published, why, _ok = _run_with_results(
+        tmp_path, monkeypatch, {"aqi": _result("ridge", promote=True)}, registered)
+    assert published and "weekly refresh" in why
+
+
+def test_a_champion_that_switches_family_is_published(tmp_path, monkeypatch):
+    registered = {"aqi": {"model": "ridge", "rmse": 1.0}}
+    published, why, ok = _run_with_results(
+        tmp_path, monkeypatch, {"aqi": _result("random_forest", promote=True)}, registered)
+    assert ok and published and "islamabad/aqi" in why
+
+
+def test_nothing_promoted_means_nothing_published(tmp_path, monkeypatch):
+    registered = {"aqi": {"model": "ridge", "rmse": 1.0}}
+    published, _why, _ok = _run_with_results(
+        tmp_path, monkeypatch, {"aqi": _result("ridge", promote=False)}, registered)
+    assert not published
+
+
+# --- old registry versions are pruned -------------------------------------------------
+
+class _Version:
+    def __init__(self, version, fail=False):
+        self.version, self._fail, self.deleted = version, fail, False
+
+    def delete(self):
+        if self._fail:
+            raise RuntimeError("denied")
+        self.deleted = True
+
+
+class _Registry:
+    def __init__(self, versions):
+        self.versions = versions
+        self.python = self
+
+    def get_models(self, name):
+        return self.versions
+
+    def create_model(self, name, description):
+        return type("M", (), {"save": lambda self, path: None})()
+
+    def get_model_registry(self):
+        return self
+
+
+def test_prune_keeps_the_newest_versions_and_survives_a_failed_delete():
+    versions = [_Version(v) for v in (1, 2, 3, 4, 5)]
+    versions[0] = _Version(1, fail=True)
+    assert model_store.prune(_Registry(versions), keep=3) == 1        # v2 deleted, v1 refused
+    assert [v.deleted for v in versions] == [False, True, False, False, False]
+
+
+def test_save_stamps_the_bundle_and_prunes(tmp_path, monkeypatch):
+    (tmp_path / "islamabad__aqi__ridge.joblib").write_bytes(b"0")
+    versions = [_Version(v) for v in range(1, 6)]
+    monkeypatch.setattr(model_store.hopsworks_client, "connect", lambda: _Registry(versions))
+    assert model_store.save(tmp_path) is True
+    assert model_store.published_age_days(tmp_path) < 0.01
+    assert sum(v.deleted for v in versions) == 2                      # v1, v2 pruned
+
+
+def test_a_failed_publish_does_not_leave_a_false_stamp(tmp_path, monkeypatch):
+    (tmp_path / "islamabad__aqi__ridge.joblib").write_bytes(b"0")
+
+    class Broken(_Registry):
+        def create_model(self, name, description):
+            raise RuntimeError("quota")
+
+    monkeypatch.setattr(model_store.hopsworks_client, "connect", lambda: Broken([]))
+    assert model_store.save(tmp_path) is False
+    assert model_store.published_age_days(tmp_path) is None

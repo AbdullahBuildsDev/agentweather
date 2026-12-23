@@ -36,6 +36,9 @@ from agentweather.store import model_store
 log = logging.getLogger(__name__)
 
 HORIZON = settings.FORECAST_HORIZON_HOURS
+# A re-fit of an unchanged champion family is published to the cloud registry at most this
+# often; a new champion or a change of family is published straight away.
+REFRESH_PUBLISH_DAYS = 7
 
 
 def evaluate_city_metric(frame: pd.DataFrame, metric: str,
@@ -149,6 +152,24 @@ def _save_champion(models_dir: Path, city: str, metric: str, result: dict) -> No
                           result["chal_rmse"], result["base_rmse"])
 
 
+def _should_publish(restore_status: str, switched: list[str], refreshed: list[str],
+                    models_dir: Path) -> tuple[bool, str]:
+    """Whether to create a new registry version, and why (or why not).
+
+    Every publish adds a version, so one is made when something worth keeping changed: no
+    bundle exists yet, a champion is new or switched family, or re-fitted champions have gone
+    a week without a publish.
+    """
+    if restore_status == "missing":
+        return True, "no cloud bundle exists yet"
+    if switched:
+        return True, "champion changed for " + ", ".join(switched)
+    age = model_store.published_age_days(models_dir)
+    if refreshed and (age is None or age >= REFRESH_PUBLISH_DAYS):
+        return True, f"weekly refresh of {len(refreshed)} re-fitted champion(s)"
+    return False, "no champion changed"
+
+
 def _write_metrics_markdown(report: pd.DataFrame, path: Path) -> None:
     best = report[report["is_best"]]
     n = len(best)
@@ -202,6 +223,8 @@ def run(models_dir: Path = settings.MODELS_DIR,
     frames, freshness = training_data.load_city_training_frames()
 
     all_rows: list[dict] = []
+    switched: list[str] = []      # new champion, or a different family than before
+    refreshed: list[str] = []     # same family, re-fitted on newer data
     for city in settings.CITIES.values():
         frame = frames.get(city.key)
         if frame is None or frame.empty:
@@ -219,6 +242,8 @@ def run(models_dir: Path = settings.MODELS_DIR,
             all_rows.extend(result["rows"])
             if result["promote"]:
                 _save_champion(models_dir, city.key, metric, result)
+                changed = champion_name != result["best_name"]
+                (switched if changed else refreshed).append(f"{city.key}/{metric}")
 
     report = pd.DataFrame(all_rows)
     # Only overwrite the reports when this run actually produced results, so a run that finds
@@ -245,8 +270,15 @@ def run(models_dir: Path = settings.MODELS_DIR,
         log.error("an existing champion bundle could not be restored from the cloud; keeping "
                   "local artifacts and skipping the cloud publish to avoid a partial bundle")
         publish_ok = False
+        freshness["registry"] = "publish skipped: could not restore the existing bundle"
     else:
-        model_store.save(models_dir)
+        publish, why = _should_publish(restore_status, switched, refreshed, models_dir)
+        if not publish:
+            freshness["registry"] = f"not published: {why}"
+        elif model_store.save(models_dir):
+            freshness["registry"] = f"published a new version: {why}"
+        else:
+            freshness["registry"] = f"wanted to publish ({why}) but nothing was uploaded"
 
     return report, freshness, publish_ok
 
@@ -266,6 +298,7 @@ def main() -> None:
     print(f"Training data freshness: newest {freshness['newest']} "
           f"({freshness['age_days']} days old){stale}")
     print(f"Engineered features: {freshness.get('features', {})}")
+    print(f"Model registry: {freshness.get('registry', 'unchanged')}")
 
     if not publish_ok:
         print("ERROR: champions were not published to the cloud registry (restore failed); "
