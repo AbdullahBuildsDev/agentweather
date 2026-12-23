@@ -110,3 +110,17 @@ def test_feature_store_without_cloud_uses_local(monkeypatch):
         assert store.cloud_available is False
         store.write("g", _frame([1.0, 2.0]))
         assert store.read("g")["temperature"].tolist() == [1.0, 2.0]
+
+
+def test_merge_does_not_keep_an_anomaly_flag_for_a_clean_surviving_value():
+    with tempfile.TemporaryDirectory() as tmp:
+        store = LocalStore(Path(tmp))
+        src = schema.source_column("temperature")
+        store.write("g", _frame_src([1.0, 2.0], ["open_meteo", "open_meteo"]).assign(anomaly_flag=False))
+        # The re-write carries an empty value, flagged, for the second hour only.
+        store.write("g", _frame_src([1.0, float("nan")], ["open_meteo", "missing"])
+                    .assign(anomaly_flag=[False, True]))
+        out = store.read("g").sort_values("timestamp")
+        assert out["temperature"].tolist() == [1.0, 2.0]       # the clean value survived
+        assert out[src].tolist() == ["open_meteo", "open_meteo"]
+        assert out["anomaly_flag"].tolist() == [False, False]   # so the flag is cleared

@@ -243,3 +243,12 @@ def test_graph_runs_end_to_end_offline(monkeypatch):
     assert any(a["metric"] == "aqi" for a in ledger["alerts"])
     assert ledger["reports"]["islamabad"]
     assert "islamabad" in ledger["drift"]
+
+
+def test_baseline_path_declines_an_out_of_range_reading(tmp_path):
+    frame = _live()
+    frame["humidity"] = 250.0        # a bad reading carried into the live row
+    out = inference.forecast_city(frame, "islamabad", models_dir=tmp_path, reports_dir=tmp_path)
+    assert out["metrics"]["humidity"]["value"] is None
+    assert out["metrics"]["humidity"]["model"] is None
+    assert out["metrics"]["aqi"]["value"] == 160.0     # valid metrics are unaffected

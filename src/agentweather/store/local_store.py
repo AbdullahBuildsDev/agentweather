@@ -13,6 +13,7 @@ from pathlib import Path
 import pandas as pd
 
 from agentweather.config import schema, settings
+from agentweather.features.imputation import quality_flag
 
 
 class LocalStore:
@@ -60,6 +61,13 @@ class LocalStore:
                     continue
                 use_inc = in_incoming & (_present(inc, metric) | ~_present(old, metric))
                 merged[src] = _col(inc, src).where(use_inc, _col(old, src))
+
+            # The incoming flag described the incoming (possibly empty) value. After the merge
+            # the surviving values and labels decide it, so a kept clean value is not flagged.
+            has_labels = any(schema.source_column(m) in merged.columns
+                             for m in settings.TARGET_METRICS)
+            if "anomaly_flag" in merged.columns and has_labels:
+                merged["anomaly_flag"] = quality_flag(merged).astype(bool)
             frame = merged.reset_index()
         frame.to_parquet(path, index=False)
         return len(frame)

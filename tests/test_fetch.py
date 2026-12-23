@@ -106,3 +106,22 @@ def test_recent_drops_future_hours(monkeypatch):
 
     now = pd.Timestamp.now(tz="UTC").floor("h")
     assert (frame["timestamp"] <= now).all()
+
+
+def test_raw_rows_carry_an_anomaly_flag_that_marks_empty_values(monkeypatch):
+    def air_quality_down(lat, lon, start, end, fields):
+        raise fetch.open_meteo.OpenMeteoError("air quality offline")
+
+    def ok(lat, lon, start, end, fields):
+        return _hourly(5, 3.0)[fields]
+
+    monkeypatch.setattr(fetch, "_FETCHERS", {
+        settings.SRC_ARCHIVE: ok, settings.SRC_FORECAST: ok,
+        settings.SRC_AIR_QUALITY: air_quality_down})
+    flagged = fetch.fetch_city_history(_CITY, date(2024, 1, 1), date(2024, 1, 2))
+    assert list(flagged.columns) == schema.RAW_COLUMNS
+    assert flagged["anomaly_flag"].all()          # AQI is missing on every row
+
+    monkeypatch.setattr(fetch, "_FETCHERS", {s: ok for s in fetch._FETCHERS})
+    clean = fetch.fetch_city_history(_CITY, date(2024, 1, 1), date(2024, 1, 2))
+    assert not clean["anomaly_flag"].any()

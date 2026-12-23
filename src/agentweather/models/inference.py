@@ -37,6 +37,19 @@ def _low_skill_map(reports_dir: Path) -> dict[tuple[str, str], bool]:
         return {}
 
 
+def _in_range(metric: str, value: float) -> bool:
+    """Whether a carried-forward observation is physically plausible for ``metric``.
+
+    The champion path clips a model overshoot to the valid range. A persisted observation
+    is not an overshoot: a value outside the range is a bad reading, so it is declined (the
+    forecast stays empty and flagged) rather than clipped into a plausible-looking number.
+    """
+    low, high = VALID_RANGES.get(metric, (None, None))
+    if low is None:
+        return math.isfinite(value)
+    return math.isfinite(value) and low <= value <= high
+
+
 def _champion_value(frame: pd.DataFrame, row: pd.DataFrame, city_key: str, metric: str,
                     models_dir: Path) -> float | None:
     """The champion's prediction for ``row``, or None if no usable champion exists."""
@@ -94,7 +107,7 @@ def forecast_city(frame: pd.DataFrame, city_key: str,
 
         if value is None and metric in ordered.columns:
             persisted = baseline.predict(row, metric).iloc[0]
-            if pd.notna(persisted):
+            if pd.notna(persisted) and _in_range(metric, float(persisted)):
                 value = float(persisted)
                 model_name = "baseline"
 

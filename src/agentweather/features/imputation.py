@@ -29,6 +29,25 @@ VALID_RANGES = {
 }
 
 
+def quality_flag(frame: pd.DataFrame) -> pd.Series:
+    """True for rows where any metric is imputed, invalid or missing.
+
+    Works on raw rows (labels are an API name or ``missing``) and on imputed rows alike. A row
+    with no provenance label for a metric counts as flagged only when its value is empty.
+    """
+    flag = pd.Series(False, index=frame.index)
+    for metric in settings.TARGET_METRICS:
+        col = schema.source_column(metric)
+        has_value = frame[metric].notna() if metric in frame.columns else None
+        if col in frame.columns:
+            flag |= frame[col].isin(settings.FILLED_SOURCES)
+            if has_value is not None:
+                flag |= frame[col].isna() & ~has_value
+        elif has_value is not None:
+            flag |= ~has_value
+    return flag
+
+
 def _ensure_source(frame: pd.DataFrame, metric: str) -> None:
     """Make sure a per-metric source column exists; infer observed/missing for legacy frames."""
     col = schema.source_column(metric)
@@ -68,6 +87,5 @@ def impute(frame: pd.DataFrame, max_ffill_hours: int = 3) -> pd.DataFrame:
         still_missing = frame[metric].isna() & ~out_of_range[metric]
         frame.loc[still_missing, col] = settings.SRC_MISSING
 
-    quality = frame[[schema.source_column(m) for m in metrics]]
-    frame["anomaly_flag"] = quality.isin(settings.FILLED_SOURCES).any(axis=1)
+    frame["anomaly_flag"] = quality_flag(frame)
     return frame

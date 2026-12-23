@@ -18,6 +18,7 @@ import pandas as pd
 from agentweather.config import schema, settings
 from agentweather.config.settings import City, SourcePlan
 from agentweather.data import open_meteo
+from agentweather.features.imputation import quality_flag
 
 log = logging.getLogger(__name__)
 
@@ -68,8 +69,7 @@ def _safe_fetch(source: str, city: City, start: date, end: date,
 
 
 def _empty_frame() -> pd.DataFrame:
-    return pd.DataFrame(columns=["timestamp", "city", *settings.TARGET_METRICS,
-                                 "anomaly_flag", *schema.SOURCE_COLUMNS])
+    return pd.DataFrame(columns=schema.RAW_COLUMNS)
 
 
 def _assemble(city: City, start: date, end: date,
@@ -101,7 +101,10 @@ def _assemble(city: City, start: date, end: date,
         out[schema.source_column(metric)] = origin
 
     out.insert(0, "city", city.key)
-    return out.sort_index().reset_index(names="timestamp")
+    raw = out.sort_index().reset_index(names="timestamp")
+    # Every raw row carries a quality flag too: True when any metric came back empty.
+    raw["anomaly_flag"] = quality_flag(raw)
+    return raw[schema.RAW_COLUMNS]
 
 
 def fetch_city_history(city: City, start: date, end: date) -> pd.DataFrame:
