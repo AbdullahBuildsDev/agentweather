@@ -9,7 +9,7 @@ requests
 scikit-learn
 # Statistical family (SARIMAX); a benchmark in the comparison, not in the live bundle.
 statsmodels
-# Explainability: the SHAP report is regenerated with each training run.
+# Explainability: the SHAP report is rebuilt on each training run.
 shap
 # The `python` extra provides the delta-rs reader/writer the non-Spark client needs to
 # read the offline feature groups and write to the model registry.
