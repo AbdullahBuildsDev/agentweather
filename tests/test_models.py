@@ -177,3 +177,58 @@ def test_mlp_early_stops_on_the_newest_rows_not_a_random_slice(monkeypatch):
     assert set(trained_on) == {270}            # the newest 30 rows are never trained on
     assert net.best_epoch_ >= 1 and np.isfinite(net.best_val_rmse_)
     assert len(model.predict(x)) == 300
+
+
+def _seasonal_series(rows: int = 900) -> pd.Series:
+    idx = pd.date_range("2024-01-01", periods=rows, freq="h", tz="UTC")
+    rng = np.random.default_rng(3)
+    values = 20 + 8 * np.sin(2 * np.pi * np.arange(rows) / 24) + rng.normal(0, 0.8, rows)
+    return pd.Series(values, index=idx)
+
+
+def test_sarimax_rolling_origin_matches_statsmodels_and_has_real_variance():
+    pytest.importorskip("statsmodels")
+    from statsmodels.tsa.statespace.sarimax import SARIMAX
+
+    series = _seasonal_series()
+    fit = SARIMAX(series.iloc[:600], order=statistical.ORDER,
+                  seasonal_order=statistical.SEASONAL_ORDER,
+                  enforce_stationarity=False, enforce_invertibility=False).fit(disp=False)
+    forecast = statistical.rolling_origin_forecast(fit, series, 24)
+
+    # Exact against statsmodels' own 24-step forecast from one origin.
+    origin = 700
+    reference = fit.apply(series.iloc[:origin + 1]).get_forecast(steps=24).predicted_mean
+    assert np.isclose(forecast.iloc[origin], float(np.asarray(reference)[-1]), atol=1e-6)
+
+    # A genuine per-row forecast tracks the cycle: it varies like the series itself and
+    # is far closer to the value 24h ahead than a flat line would be.
+    actual = series.shift(-24)
+    ok = actual.notna()
+    assert forecast[ok].std() > 0.5 * actual[ok].std()
+    assert np.sqrt(((forecast[ok] - actual[ok]) ** 2).mean()) < 0.6 * actual[ok].std()
+
+
+def test_sarimax_forecast_uses_no_observations_after_the_origin():
+    pytest.importorskip("statsmodels")
+    from statsmodels.tsa.statespace.sarimax import SARIMAX
+
+    series = _seasonal_series()
+    fit = SARIMAX(series.iloc[:600], order=statistical.ORDER,
+                  seasonal_order=statistical.SEASONAL_ORDER,
+                  enforce_stationarity=False, enforce_invertibility=False).fit(disp=False)
+    changed = series.copy()
+    changed.iloc[701:] = 1000.0                  # garbage after the origin
+    a = statistical.rolling_origin_forecast(fit, series, 24)
+    b = statistical.rolling_origin_forecast(fit, changed, 24)
+    assert np.allclose(a.iloc[:701], b.iloc[:701])
+
+
+def test_statistical_benchmark_is_scored_on_every_test_row_it_reports():
+    pytest.importorskip("statsmodels")
+    frame = _training_frame(rows=700)
+    result = training_pipeline.evaluate_city_metric(frame, "temperature")
+    families = {r["model"]: r["family"] for r in result["rows"]}
+    assert families.get("sarimax") == "statistical"
+    sarimax_row = next(r for r in result["rows"] if r["model"] == "sarimax")
+    assert np.isfinite(sarimax_row["rmse"])

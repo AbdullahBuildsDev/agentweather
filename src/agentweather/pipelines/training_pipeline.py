@@ -88,13 +88,17 @@ def evaluate_city_metric(frame: pd.DataFrame, metric: str,
         report_scores[name] = evaluate.scores(y_eval, pred[valid], circular)
         family_of[name] = "deep"
 
+    # SARIMAX is a rolling-origin forecast (one 24h-ahead value per test row, from data up to
+    # that row), so it covers the same rows as the others. If it cannot cover them all it is
+    # reported as unavailable rather than scored on a different set of rows.
     sarimax = statistical.predict_targets(dev, test, metric, HORIZON)
     if sarimax is not None:
         sarimax = sarimax.reindex(y_test.index)
-        ok = valid & sarimax.notna()
-        if int(ok.sum()) >= HORIZON:
-            report_scores["sarimax"] = evaluate.scores(y_test[ok], sarimax[ok], circular)
+        if sarimax[valid].notna().all():
+            report_scores["sarimax"] = evaluate.scores(y_eval, sarimax[valid], circular)
             family_of["sarimax"] = "statistical"
+        else:
+            log.warning("SARIMAX did not cover every test row for %s; benchmark skipped", metric)
 
     base_rmse = report_scores["baseline"]["rmse"]
     clim_rmse = report_scores["climatology"]["rmse"]
