@@ -1,0 +1,48 @@
+"""Sanity checks on the workflow files, which no other test exercises."""
+
+from pathlib import Path
+
+import pytest
+
+yaml = pytest.importorskip("yaml")
+
+WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+
+
+def _load(name: str) -> dict:
+    doc = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+    doc["triggers"] = doc.get("on", doc.get(True)) or {}      # YAML 1.1 reads `on` as True
+    return doc
+
+
+def _steps(name: str) -> list[dict]:
+    return next(iter(_load(name)["jobs"].values()))["steps"]
+
+
+def test_every_workflow_file_parses_and_has_jobs():
+    files = sorted(WORKFLOWS.glob("*.yml"))
+    assert files
+    for path in files:
+        assert _load(path.name)["jobs"], path.name
+
+
+def test_the_hourly_workflow_ingests_before_the_agents_in_one_job():
+    doc = _load("hourly.yml")
+    assert len(doc["jobs"]) == 1
+    run = [s.get("run", "") for s in _steps("hourly.yml")]
+    ingest = next(i for i, r in enumerate(run) if "pipelines.feature_pipeline" in r)
+    agents = next(i for i, r in enumerate(run) if "agentweather.agents.graph" in r)
+    assert ingest < agents
+    # the agents still run (and forecast from stored data, flagged stale) if ingestion failed
+    assert _steps("hourly.yml")[agents]["if"] == "${{ !cancelled() }}"
+    assert doc["concurrency"]["group"] == "hourly"
+    assert doc["permissions"]["actions"] == "write"        # drift can dispatch training
+    assert "workflow_dispatch" in doc["triggers"]
+
+
+def test_the_hourly_workflow_installs_what_both_steps_need():
+    install = [s["run"] for s in _steps("hourly.yml") if s.get("run", "").startswith("pip install")]
+    assert install == ["pip install -r requirements-agents.txt"]
+    needed = (WORKFLOWS.parents[1] / "requirements-agents.txt").read_text()
+    for package in ("hopsworks[python]", "langgraph", "groq", "scikit-learn", "requests"):
+        assert package in needed

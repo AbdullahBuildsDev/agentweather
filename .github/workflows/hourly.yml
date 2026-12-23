@@ -1,0 +1,65 @@
+name: Hourly pipeline (ingest, then agents)
+
+# One job runs the whole hourly cycle in order: ingest the latest observations, then forecast,
+# alert, write the report and check drift on what was just stored. A single entry point means
+# one dispatch (from the schedule below or from an external scheduler) does everything, the
+# agents never run ahead of the ingestion, and the dependencies are installed once.
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  actions: write      # read the previous run's buffer artifact; let the drift agent start training
+
+concurrency:
+  group: hourly
+  cancel-in-progress: false
+
+jobs:
+  hourly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements-agents.txt
+      - name: Restore previous buffer (best effort)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list --workflow=hourly.yml --status=success \
+                 -L 1 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
+          if [ -n "$id" ]; then
+            gh run download "$id" -n feature-buffer -D data/feature_store/ || true
+          fi
+      - name: Ingest the latest observations
+        run: python -m agentweather.pipelines.feature_pipeline
+        env:
+          PYTHONPATH: src
+          HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+          HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
+      # Runs even when ingestion failed: the agents then forecast from the latest stored data
+      # and flag it as stale, and the job still ends red because the ingest step failed.
+      - name: Run the agent graph
+        if: ${{ !cancelled() }}
+        run: python -m agentweather.agents.graph
+        env:
+          PYTHONPATH: src
+          HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+          HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          # Drift response: dispatch the training workflow when drift calls for it.
+          RETRAIN_ON_DRIFT: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Upload local buffer as a safety mirror
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: feature-buffer
+          path: data/feature_store/
+          if-no-files-found: ignore
+          retention-days: 7
