@@ -189,7 +189,7 @@ def test_report_falls_back_when_the_llm_drops_a_number(monkeypatch):
     state = {"forecasts": {"islamabad": {"metrics": {"temperature": {"value": 31.4}}}}}
     out = report_agent.report_node(state)
     assert "31.4" in out["reports"]["islamabad"]            # template used, real number kept
-    assert any("did not match" in e for e in out["errors"])
+    assert any("rejected" in e and "missing value" in e for e in out["errors"])
 
 
 # --- drift --------------------------------------------------------------------
@@ -304,3 +304,57 @@ def test_baseline_path_declines_an_out_of_range_reading(tmp_path):
     assert out["metrics"]["humidity"]["value"] is None
     assert out["metrics"]["humidity"]["model"] is None
     assert out["metrics"]["aqi"]["value"] == 160.0     # valid metrics are unaffected
+
+
+# --- report faithfulness ------------------------------------------------------
+
+def _facts_forecast():
+    metrics = {"aqi": 163.0, "temperature": 9.3, "humidity": 62.0, "wind_speed": 4.5}
+    return {"as_of": "2026-01-01T00:00:00+00:00", "horizon_hours": 24,
+            "metrics": {m: {"value": v, "model": "ridge"} for m, v in metrics.items()}}
+
+
+def test_faithful_text_is_accepted_with_or_without_trailing_zeros():
+    fc = _facts_forecast()
+    ok = "In the next 24 hours: AQI 163, temperature 9.30 C, humidity 62%, winds 4.5 km/h."
+    assert report_agent.unfaithful_reason(ok, fc, []) is None
+
+
+def test_a_wrong_value_that_contains_the_right_digits_is_rejected():
+    fc = _facts_forecast()
+    wrong = "AQI 163, temperature 29.3 C, humidity 62%, winds 4.5 km/h."   # 9.3 is a substring
+    assert "unexpected number 29.3" == report_agent.unfaithful_reason(wrong, fc, [])
+
+
+def test_invented_numbers_and_ranges_are_rejected():
+    fc = _facts_forecast()
+    base = "AQI 163, temperature 9.3, humidity 62, winds 4.5."
+    assert report_agent.unfaithful_reason(base + " A 90% chance of storms.", fc, [])
+    assert report_agent.unfaithful_reason(base + " Gusts of 5-10 km/h.", fc, [])
+    assert report_agent.unfaithful_reason(base, fc, []) is None
+
+
+def test_a_rounded_or_dropped_value_is_rejected():
+    fc = _facts_forecast()
+    assert "unexpected number 9" == report_agent.unfaithful_reason(
+        "AQI 163, temperature 9, humidity 62, winds 4.5.", fc, [])
+    assert "missing value 62" == report_agent.unfaithful_reason(
+        "AQI 163, temperature 9.3, winds 4.5.", fc, [])
+
+
+def test_horizon_stale_age_and_wind_bearing_are_allowed_numbers():
+    fc = _facts_forecast() | {"stale": True, "data_age_hours": 7.5}
+    alerts = [{"detail": "from NW (315°)"}]
+    text = ("24 hours ahead from data 7.5 hours old: AQI 163, temperature 9.3, humidity 62, "
+            "winds 4.5 km/h from the northwest, 315 degrees.")
+    assert report_agent.unfaithful_reason(text, fc, alerts) is None
+
+
+def test_report_node_replaces_an_unfaithful_llm_report_with_the_template(monkeypatch):
+    fc = _facts_forecast()
+    monkeypatch.setattr(report_agent.llm, "complete",
+                        lambda *a, **k: "AQI 163, temperature 29.3, humidity 62, winds 4.5.")
+    out = report_agent.report_node({"forecasts": {"islamabad": fc}, "alerts": []})
+    assert "29.3" not in out["reports"]["islamabad"]
+    assert "9.3" in out["reports"]["islamabad"]
+    assert any("rejected" in e and "29.3" in e for e in out["errors"])

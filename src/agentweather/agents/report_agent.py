@@ -7,6 +7,8 @@ report from the same numbers, so a report is always produced and always factual.
 
 from __future__ import annotations
 
+import re
+
 from agentweather.agents import llm
 from agentweather.agents.state import ForecastLedger
 from agentweather.config import settings
@@ -20,20 +22,60 @@ _SYSTEM = (
 )
 
 
-def _expected_numbers(forecast: dict) -> list[str]:
-    """The forecast values as they are shown to the LLM, for checking its output."""
-    nums = []
-    for reading in forecast.get("metrics", {}).values():
-        value = reading.get("value")
-        if value is not None:
-            nums.append(f"{round(value, 1)}")
-    return nums
+# A number token: digits with an optional decimal part, and a minus sign only when it is not
+# glued to a preceding word or digit (so "5-10" reads as 5 and 10, not 5 and -10).
+_NUMBER = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?")
+_EPSILON = 1e-9
+
+
+def _numbers(text: str) -> list[float]:
+    return [float(token) for token in _NUMBER.findall(text)]
+
+
+def _shown(value: float) -> float:
+    """The value as the LLM is shown it (one decimal)."""
+    return round(value, 1)
+
+
+def _required_numbers(forecast: dict) -> list[float]:
+    """Every available forecast value, as shown to the LLM; each must appear in the report."""
+    return [_shown(r["value"]) for r in forecast.get("metrics", {}).values()
+            if r.get("value") is not None]
+
+
+def _allowed_numbers(forecast: dict, alerts: list[dict]) -> list[float]:
+    """Numbers a faithful report may contain: the forecast values and the few figures
+    that were part of the facts (horizon, data age, a wind bearing in an alert)."""
+    allowed = _required_numbers(forecast)
+    allowed.append(float(forecast.get("horizon_hours", 24)))
+    if forecast.get("stale") and forecast.get("data_age_hours") is not None:
+        allowed.append(float(forecast["data_age_hours"]))
+    for alert in alerts:
+        allowed.extend(_numbers(str(alert.get("detail", ""))))
+    return allowed
+
+
+def unfaithful_reason(text: str, forecast: dict, alerts: list[dict]) -> str | None:
+    """Why ``text`` is not a faithful rendering of the facts, or None if it is.
+
+    Numbers are compared exactly, not as substrings: every forecast value must appear, and a
+    number that was not in the facts (a different value, an extra claim, a range) is rejected.
+    """
+    found = _numbers(text)
+    allowed = _allowed_numbers(forecast, alerts)
+    unexpected = [n for n in found if not any(abs(n - a) < _EPSILON for a in allowed)]
+    if unexpected:
+        return f"unexpected number {unexpected[0]:g}"
+    missing = [r for r in _required_numbers(forecast)
+               if not any(abs(n - r) < _EPSILON for n in found)]
+    if missing:
+        return f"missing value {missing[0]:g}"
+    return None
 
 
 def _facts(city_name: str, forecast: dict, alerts: list[dict]) -> str:
     lines = [f"City: {city_name}",
-             (f"Forecast made at {forecast.get('as_of', '?')} "
-              f"for {forecast.get('horizon_hours', 24)} hours ahead.")]
+             f"Forecast for {forecast.get('horizon_hours', 24)} hours ahead."]
     if forecast.get("stale"):
         lines.append(f"NOTE: the data is {forecast.get('data_age_hours')}h old (stale); "
                      "say so.")
@@ -48,7 +90,8 @@ def _facts(city_name: str, forecast: dict, alerts: list[dict]) -> str:
     if alerts:
         lines.append("Alerts:")
         for a in alerts:
-            lines.append(f"- [{a['severity']}] {a['message']} ({a['audience']})")
+            detail = f" ({a['detail']})" if a.get("detail") else ""
+            lines.append(f"- [{a['severity']}] {a['message']}{detail} ({a['audience']})")
     return "\n".join(lines)
 
 
@@ -104,10 +147,10 @@ def report_node(state: ForecastLedger) -> dict:
             if text is None:
                 errors.append(f"report: LLM unavailable for {city_key}; used template")
                 text = _template(city_name, forecast, alerts)
-            elif any(n not in text for n in _expected_numbers(forecast)):
-                # The LLM dropped or altered a number: never ship an unfaithful report.
-                errors.append(f"report: LLM output did not match the numbers for "
-                              f"{city_key}; used template")
+            elif (reason := unfaithful_reason(text, forecast, alerts)) is not None:
+                # The LLM changed, dropped or added a number: never ship an unfaithful report.
+                errors.append(f"report: LLM output rejected for {city_key} ({reason}); "
+                              "used template")
                 text = _template(city_name, forecast, alerts)
         except Exception as exc:  # noqa: BLE001 - a report must never abort the graph
             errors.append(f"report: {city_key} failed ({exc})")
