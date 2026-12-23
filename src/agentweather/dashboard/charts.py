@@ -7,6 +7,8 @@ one axis.
 
 from __future__ import annotations
 
+import itertools
+
 import pandas as pd
 import plotly.graph_objects as go
 
@@ -198,3 +200,68 @@ def drift_status_color(status: str) -> str:
     if status == "insufficient_data":
         return STATUS_COLORS["insufficient_data"]
     return STATUS_COLORS["ok"]
+
+
+# --- EDA ----------------------------------------------------------------------
+
+_MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def eda_stats_table(summary: dict, metric: str) -> pd.DataFrame:
+    """One row per city: the distribution and persistence facts for a metric."""
+    rows = []
+    for city_key, data in summary.get("metrics", {}).get(metric, {}).items():
+        s = data["stats"]
+        rows.append({"city": _city_name(city_key), "mean": s["mean"], "std": s["std"],
+                     "min": s["min"], "median": s["median"], "p95": s["p95"], "max": s["max"],
+                     "missing %": s["missing_pct"], "zero share": s["zero_share"],
+                     "beyond 1.5 IQR": s["outlier_share"], "24h autocorrelation": s["autocorr_24h"]})
+    return pd.DataFrame(rows)
+
+
+def eda_histogram_figure(summary: dict, metric: str) -> go.Figure | None:
+    """Distribution of a metric for both cities on shared bins."""
+    per_city = summary.get("metrics", {}).get(metric, {})
+    if not per_city:
+        return None
+    fig = go.Figure()
+    for city_key, data in per_city.items():
+        edges = data["histogram"]["edges"]
+        centres = [(a + b) / 2 for a, b in itertools.pairwise(edges)]
+        total = sum(data["histogram"]["counts"]) or 1
+        fig.add_bar(name=_city_name(city_key), x=centres,
+                    y=[c / total for c in data["histogram"]["counts"]],
+                    marker_color=CITY_COLORS.get(city_key, MAGNITUDE_HUE), opacity=0.65,
+                    marker_line_width=0)
+    fig.update_layout(barmode="overlay", yaxis_title="share of hours",
+                      xaxis_title=f"{metric.replace('_', ' ')}{unit(metric)}")
+    return _base_layout(fig)
+
+
+def eda_profile_figure(summary: dict, metric: str, kind: str) -> go.Figure | None:
+    """Average by hour of day (UTC) or by month, one line per city."""
+    per_city = summary.get("metrics", {}).get(metric, {})
+    if not per_city or kind not in ("hourly", "monthly"):
+        return None
+    labels = list(range(24)) if kind == "hourly" else _MONTH_LABELS
+    fig = go.Figure()
+    for city_key, data in per_city.items():
+        fig.add_scatter(x=labels, y=data[kind], mode="lines+markers", name=_city_name(city_key),
+                        line={"color": CITY_COLORS.get(city_key, MAGNITUDE_HUE), "width": 2},
+                        marker={"size": 5})
+    fig.update_layout(xaxis_title="hour of day (UTC)" if kind == "hourly" else "month",
+                      yaxis_title=f"mean {metric.replace('_', ' ')}{unit(metric)}")
+    return _base_layout(fig, height=320)
+
+
+def eda_correlation_figure(summary: dict, city_key: str) -> go.Figure | None:
+    """Pearson correlation between the metrics for one city."""
+    block = summary.get("correlations", {}).get(city_key)
+    if not block:
+        return None
+    names = [m.replace("_", " ") for m in block["metrics"]]
+    fig = go.Figure(go.Heatmap(z=block["matrix"], x=names, y=names, zmin=-1, zmax=1,
+                               colorscale="RdBu_r", text=block["matrix"],
+                               texttemplate="%{text:.2f}", showscale=True))
+    fig.update_yaxes(autorange="reversed", showgrid=False)
+    return _base_layout(fig, height=460)

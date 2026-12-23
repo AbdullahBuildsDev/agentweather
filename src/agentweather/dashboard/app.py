@@ -8,11 +8,13 @@ one the agents produced, and a stale or low-skill value is labelled, never hidde
 from __future__ import annotations
 
 import html
+import json
 import os
 
 import pandas as pd
 import streamlit as st
 
+from agentweather.analysis import eda
 from agentweather.config import settings
 from agentweather.dashboard import charts, snapshot
 from agentweather.utils.compass import bearing_name
@@ -94,6 +96,16 @@ def _history() -> pd.DataFrame:
     return frame if frame is not None else pd.DataFrame()
 
 
+@st.cache_data(ttl=3600)
+def _eda_summary() -> dict:
+    """The EDA facts the dashboard shows, from the committed ``reports/eda_summary.json``."""
+    path = settings.REPORTS_DIR / eda.SUMMARY_FILE
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
 def _label(metric: str) -> str:
     return metric.replace("_", " ").title().replace("Aqi", "AQI").replace("Uv", "UV")
 
@@ -147,6 +159,36 @@ def _forecast_cards(forecast: dict, city_key: str) -> None:
             tag = html.escape(" · ".join(t for t in tags if t))
             col.markdown(_card(_label(metric), number, unit, tag, accent),
                          unsafe_allow_html=True)
+
+
+def _eda_tab(city_key: str) -> None:
+    summary = _eda_summary()
+    if not summary.get("metrics"):
+        st.info("No EDA summary found. Create it with `python -m agentweather.analysis.eda`.")
+        return
+    metric = st.selectbox("Metric", settings.TARGET_METRICS, key="eda_metric",
+                          format_func=_label)
+    period = summary.get("period", {})
+    if period:
+        st.caption("Hourly history, " + "; ".join(
+            f"{settings.CITIES[c].name}: {p['rows']:,} rows from {p['start'][:10]} to "
+            f"{p['end'][:10]}" for c, p in period.items() if c in settings.CITIES))
+    st.dataframe(charts.eda_stats_table(summary, metric), use_container_width=True,
+                 hide_index=True)
+    left, right = st.columns(2)
+    for column, fig in ((left, charts.eda_histogram_figure(summary, metric)),
+                        (right, charts.eda_profile_figure(summary, metric, "hourly"))):
+        if fig is not None:
+            column.plotly_chart(fig, use_container_width=True)
+    monthly = charts.eda_profile_figure(summary, metric, "monthly")
+    if monthly is not None:
+        st.plotly_chart(monthly, use_container_width=True)
+    st.markdown("**What the data shows**\n" + "\n".join(
+        f"- {line}" for line in eda.findings(summary, metric)))
+    corr = charts.eda_correlation_figure(summary, city_key)
+    if corr is not None:
+        st.subheader(f"How the metrics move together ({settings.CITIES[city_key].name})")
+        st.plotly_chart(corr, use_container_width=True)
 
 
 def _alerts_panel(alerts: list[dict], city_key: str, forecast: dict | None) -> None:
@@ -216,10 +258,12 @@ def main() -> None:
                    f"{as_of_pkt.strftime('%d %b %H:%M')} PKT")
         _forecast_cards(forecast, city_key)
 
-    tabs = st.tabs(["Compare & map", "Trend", "Report & alerts",
+    tabs = st.tabs(["Compare & map", "Trend", "Report & alerts", "EDA",
                     "Model skill", "Explainability", "Drift", "Health"])
+    (tab_compare, tab_trend, tab_report, tab_eda,
+     tab_skill, tab_shap, tab_drift, tab_health) = tabs
 
-    with tabs[0]:
+    with tab_compare:
         st.subheader("Both cities, next 24 hours")
         st.dataframe(charts.comparison_table(ledger), use_container_width=True, hide_index=True)
         metric = st.selectbox("Map metric", settings.TARGET_METRICS, key="map_metric")
@@ -227,7 +271,7 @@ def main() -> None:
         if fig is not None:
             st.plotly_chart(fig, use_container_width=True)
 
-    with tabs[1]:
+    with tab_trend:
         st.subheader("Forecast history")
         history = _history()
         if history.empty:
@@ -240,13 +284,16 @@ def main() -> None:
             else:
                 st.info("Not enough history for this metric yet.")
 
-    with tabs[2]:
+    with tab_report:
         st.subheader("Alerts")
         _alerts_panel(ledger.get("alerts", []), city_key, forecast)
         st.subheader("Outlook")
         st.write(ledger.get("reports", {}).get(city_key) or "No report produced.")
 
-    with tabs[3]:
+    with tab_eda:
+        _eda_tab(city_key)
+
+    with tab_skill:
         metrics = _report_csv("model_metrics.csv")
         if metrics.empty:
             st.info("No model-metrics report found.")
@@ -260,7 +307,7 @@ def main() -> None:
             st.caption("RMSE and R² are on the held-out test window; low-skill marks R² "
                        "below the threshold.")
 
-    with tabs[4]:
+    with tab_shap:
         importance = _report_csv("feature_importance.csv")
         metric = st.selectbox("Metric", settings.TARGET_METRICS, key="imp_metric")
         fig = (None if importance.empty
@@ -278,7 +325,7 @@ def main() -> None:
         else:
             st.info("No SHAP importance available for this city and metric.")
 
-    with tabs[5]:
+    with tab_drift:
         table = charts.drift_table(ledger.get("drift", {}))
         if table.empty:
             st.info("No drift results (needs raw history in the store).")
@@ -290,7 +337,7 @@ def main() -> None:
             st.caption("PSI compares the last week against the same season in earlier years; "
                        "'insufficient_data' means it cannot tell, not that there is no drift.")
 
-    with tabs[6]:
+    with tab_health:
         errors = ledger.get("errors", [])
         c1, c2 = st.columns(2)
         c1.metric("Cities forecast", len(forecasts))
