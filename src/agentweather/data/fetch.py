@@ -56,6 +56,10 @@ def _recent_plan() -> dict[str, SourcePlan]:
     return recent
 
 
+class SourceUnavailable(RuntimeError):
+    """A source failed while a complete history was required (backfill, bootstrap)."""
+
+
 def _safe_fetch(source: str, city: City, start: date, end: date,
                 fields: list[str]) -> pd.DataFrame | None:
     """Fetch one source's fields, returning None if it fails so other sources survive."""
@@ -72,11 +76,20 @@ def _empty_frame() -> pd.DataFrame:
     return pd.DataFrame(columns=schema.RAW_COLUMNS)
 
 
-def _assemble(city: City, start: date, end: date,
-              plan: dict[str, SourcePlan]) -> pd.DataFrame:
-    """Build one metric table for a city, choosing per metric: primary, then each backup."""
+def _assemble(city: City, start: date, end: date, plan: dict[str, SourcePlan],
+              strict: bool = False) -> pd.DataFrame:
+    """Build one metric table for a city, choosing per metric: primary, then each backup.
+
+    A source that fails is isolated: its metrics read as empty with source ``missing``, so an
+    hourly run keeps what it can. With ``strict`` any failed source raises instead, because a
+    backfill built on a failed source would seed a silently gappy history.
+    """
     frames = {source: _safe_fetch(source, city, start, end, fields)
               for source, fields in _fields_for_sources(plan).items()}
+    failed = sorted(source for source, frame in frames.items() if frame is None)
+    if strict and failed:
+        raise SourceUnavailable(f"{city.key}: {', '.join(failed)} failed; refusing to build "
+                                "a history with silent gaps")
 
     index: pd.DatetimeIndex | None = None
     for frame in frames.values():
@@ -107,16 +120,16 @@ def _assemble(city: City, start: date, end: date,
     return raw[schema.RAW_COLUMNS]
 
 
-def fetch_city_history(city: City, start: date, end: date) -> pd.DataFrame:
+def fetch_city_history(city: City, start: date, end: date, strict: bool = False) -> pd.DataFrame:
     """Hourly history for one city with metric columns, per-metric provenance and a key."""
-    return _assemble(city, start, end, settings.METRIC_SOURCES)
+    return _assemble(city, start, end, settings.METRIC_SOURCES, strict)
 
 
-def fetch_city_recent(city: City, hours: int = 48) -> pd.DataFrame:
+def fetch_city_recent(city: City, hours: int = 48, strict: bool = False) -> pd.DataFrame:
     """Most recent ``hours`` of observations for one city, ending at the last whole hour."""
     end = date.today()
     start = end - timedelta(days=max(3, hours // 24 + 1))
-    frame = _assemble(city, start, end, _recent_plan())
+    frame = _assemble(city, start, end, _recent_plan(), strict)
     if frame.empty:
         return frame
 

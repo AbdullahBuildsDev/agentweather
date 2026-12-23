@@ -246,6 +246,11 @@ DATA_DIR = Path("data")
 RAW_DIR = DATA_DIR / "raw"
 PROCESSED_DIR = DATA_DIR / "processed"
 
+# A backfill is refused when a metric is emptier than this share of its rows. The historical
+# forecast source genuinely lacks precipitation probability for the earliest months (~12%).
+BOOTSTRAP_MAX_MISSING = 0.05
+BOOTSTRAP_KNOWN_GAPS = {"precipitation_probability": 0.25}
+
 # History to pull for backfill, and the archive's publishing lag.
 BACKFILL_YEARS = 3
 ARCHIVE_LAG_DAYS = 5

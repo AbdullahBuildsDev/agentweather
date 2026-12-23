@@ -36,8 +36,8 @@ def run_backfill(years: int = settings.BACKFILL_YEARS,
 
     written: dict[str, Path] = {}
     for city in settings.CITIES.values():
-        history = fetch_city_history(city, start, end)
-        bridge = fetch_city_recent(city, hours=_BRIDGE_HOURS)
+        history = fetch_city_history(city, start, end, strict=True)
+        bridge = fetch_city_recent(city, hours=_BRIDGE_HOURS, strict=True)
         # Prefer the archive row where the two overlap (ERA5 over forecast). History is
         # concatenated first and a stable sort preserves that order, so keep="first" keeps the
         # archive row for a shared timestamp.
