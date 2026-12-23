@@ -66,6 +66,7 @@ def sync_issue(notice: str) -> str:
             requests.patch(url, headers=_headers(), timeout=15,
                            json={"state": "closed"}).raise_for_status()
             return CLOSED
+        return NOTHING
     except requests.RequestException as exc:
         log.warning("could not update the drift issue (%s)", exc)
-    return UNCHANGED
+        return UNCHANGED

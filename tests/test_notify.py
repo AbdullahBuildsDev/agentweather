@@ -51,6 +51,11 @@ def test_cleared_drift_comments_and_closes(monkeypatch):
     assert sent[-1][2] == {"state": "closed"}
 
 
+def test_no_drift_and_no_issue_does_nothing(monkeypatch):
+    sent = _setup(monkeypatch, [])
+    assert notify.sync_issue("") == notify.NOTHING and not sent
+
+
 def test_a_pull_request_with_the_same_title_is_ignored(monkeypatch):
     sent = _setup(monkeypatch, [{"number": 3, "title": notify.TITLE, "pull_request": {}}])
     assert notify.sync_issue("drift") == notify.OPENED and sent[0][0] == "post"
