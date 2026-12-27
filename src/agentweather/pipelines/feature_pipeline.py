@@ -12,6 +12,7 @@ reachable, one insert per group for all cities together because each cloud inser
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import time
 
@@ -21,6 +22,7 @@ from agentweather.config import settings
 from agentweather.data.fetch import fetch_city_recent
 from agentweather.features import engineering
 from agentweather.features.build import build_features
+from agentweather.store import cloud_status
 from agentweather.store.feature_store import FeatureStore
 
 log = logging.getLogger(__name__)
@@ -97,16 +99,36 @@ def main() -> None:
         problems.append(f"could not store: {', '.join(summary['failed_writes'])}")
     if summary["failed_cities"]:
         problems.append(f"ingestion failed for: {', '.join(summary['failed_cities'])}")
-    # On a scheduled runner the local buffer is ephemeral: if the cloud was expected but the
-    # data did not reach it (login or insert failed), it was not durably stored.
-    if summary["cloud_expected"] and (not summary["cloud_available"]
-                                      or summary["cloud_write_failed"]):
-        problems.append("Hopsworks was configured but data was not persisted to the cloud")
-
+    # A cloud problem (login or insert failed) does not fail the run: the local buffer and the
+    # published snapshot keep the forecasts correct. It is still reported as a warning, counted
+    # across runs, and turns the run red once it has lasted CLOUD_FAIL_ESCALATE_AFTER runs
+    # (or at once with HOPSWORKS_STRICT=1).
+    if summary["cloud_expected"]:
+        cloud_problem = not summary["cloud_available"] or summary["cloud_write_failed"]
+        detail = ("login failed" if not summary["cloud_available"]
+                  else "an insert failed after retries")
+        status = cloud_status.record(not cloud_problem, detail)
+        if cloud_problem:
+            streak = status["consecutive_failures"]
+            message = (f"Hopsworks was configured but data was not persisted to the cloud "
+                       f"({detail}; {streak} run(s) in a row). The local buffer and the "
+                       "published snapshot are current.")
+            print(f"::warning title=Hopsworks write failed::{message}")
+            _summary_note(message)
+            if os.getenv("HOPSWORKS_STRICT") == "1" or streak >= settings.CLOUD_FAIL_ESCALATE_AFTER:
+                problems.append(message)
     if problems:
         print("ERROR: " + "; ".join(problems) + ". Failing so the outage is visible.",
               file=sys.stderr)
         sys.exit(1)
+
+
+def _summary_note(message: str) -> None:
+    """Add the warning to the run's summary page when running on GitHub Actions."""
+    path = os.getenv("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"### Hopsworks write failed\n{message}\n")
 
 
 if __name__ == "__main__":

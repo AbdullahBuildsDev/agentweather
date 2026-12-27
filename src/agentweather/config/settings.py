@@ -278,3 +278,17 @@ REPORT_REFRESH_HOURS = 24
 # unavailable or its free-tier quota is hit.
 FEATURE_STORE_DIR = DATA_DIR / "feature_store"
 HOPSWORKS_DEFAULT_HOST = "eu-west.cloud.hopsworks.ai"
+# Hopsworks starts a statistics job after every insert, and that job is what uses the compute
+# budget. Nothing here reads those statistics, so feature groups are created without them.
+STATISTICS_CONFIG = {"enabled": False, "histograms": False, "correlations": False}
+# A cloud insert is tried this many times, waiting these many seconds before each retry, to
+# ride out the brief storage errors (a Delta log file not found) Hopsworks sometimes returns.
+CLOUD_INSERT_ATTEMPTS = 3
+CLOUD_RETRY_WAIT_SECONDS = (5, 20)
+# A failed cloud write does not fail the hourly run (the local buffer and the published snapshot
+# keep the forecasts correct). After this many runs in a row with a failed write it does, so a
+# lasting outage cannot go unnoticed.
+CLOUD_FAIL_ESCALATE_AFTER = 6
+# The daily data backup fills hourly gaps in the raw history from Open-Meteo, at most this many
+# hours per run (a longer outage is filled over several runs).
+BACKUP_MAX_FILL_HOURS = 24 * 14

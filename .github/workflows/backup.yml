@@ -1,0 +1,56 @@
+name: Data backup (daily)
+# Keeps the `data` branch, a copy of the feature-store data that does not depend on Hopsworks,
+# current. It merges the hourly buffer into the branch's files, fills any hourly gap from
+# Open-Meteo and refreshes the champion model archive. New commits go on top of the branch,
+# so earlier backups stay as restore points.
+on:
+  schedule:
+    - cron: "40 3 * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: backup
+  cancel-in-progress: false
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements-agents.txt
+      - name: Check out the backup branch
+        run: |
+          git fetch origin data
+          git worktree add backup_out origin/data
+      - name: Restore the hourly buffer (best effort)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list --workflow=hourly.yml --status=success \
+                 -L 1 --json databaseId -q '.[0].databaseId')
+          gh run download "$id" -n feature-buffer-v3 -D data/feature_store/
+      - name: Refresh the backup
+        run: python -m agentweather.pipelines.backup backup_out
+        env:
+          PYTHONPATH: src
+          HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+          HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
+      - name: Commit and push
+        working-directory: backup_out
+        run: |
+          git config user.name AbdullahBuildsDev
+          git config user.email theabdullah.awan11@gmail.com
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing changed"
+          else
+            git commit -q -m "Refresh the data backup"
+            git push origin HEAD:data
+          fi

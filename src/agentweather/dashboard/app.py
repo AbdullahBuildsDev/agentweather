@@ -470,6 +470,14 @@ def main() -> None:
         c1.metric("Cities forecast", len(forecasts))
         c2.metric("Issues this run", len(errors))
         c3.metric("Failures logged (all runs)", len(failures))
+        cloud = ledger.get("cloud_status") or {}
+        if cloud.get("consecutive_failures"):
+            st.warning(f"Hopsworks writes have failed for {cloud['consecutive_failures']} hourly "
+                       "run(s) in a row. The forecasts are unaffected: the data is kept in the "
+                       "local buffer and this snapshot is current.")
+        elif cloud.get("last_ok_at"):
+            st.caption("Last successful Hopsworks write: "
+                       f"{pd.to_datetime(cloud['last_ok_at'], utc=True).strftime('%d %b %H:%M')} UTC.")
         if errors:
             for err in errors:
                 st.write(f"- {err}")

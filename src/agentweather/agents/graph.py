@@ -23,7 +23,7 @@ from agentweather.config import settings
 from agentweather.dashboard import snapshot
 from agentweather.monitoring import activity, notify
 from agentweather.monitoring import logging as run_log
-from agentweather.store import model_store
+from agentweather.store import cloud_status, model_store
 from agentweather.store.feature_store import FeatureStore
 
 
@@ -97,6 +97,7 @@ def publish_snapshot(ledger: dict, store: FeatureStore) -> None:
         "history": lambda: snapshot.history_rows(store.read(settings.FG_FORECASTS),
                                                  persist.forecast_rows(ledger)),
         "observed": lambda: snapshot.observed_rows(store.read(settings.FG_RAW)),
+        "cloud_status": cloud_status.read,
         "activity": lambda: activity.summarize(
             run_log.read_log(settings.FG_AGENT_CALLS, store=store),
             run_log.read_log(settings.FG_FAILURE_LOG, store=store)),

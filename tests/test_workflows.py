@@ -91,3 +91,11 @@ def test_training_publishes_its_reports_to_the_branch_the_dashboard_reads():
 
 def test_the_manual_ingestion_workflow_uses_the_versioned_buffer_name():
     assert "feature-buffer-v3" in (WORKFLOWS / "feature_pipeline.yml").read_text()
+
+
+def test_the_backup_workflow_adds_to_the_data_branch_without_forcing():
+    doc = _load("backup.yml")
+    assert "schedule" in doc["triggers"] and doc["permissions"]["contents"] == "write"
+    text = (WORKFLOWS / "backup.yml").read_text()
+    assert "git push origin HEAD:data" in text and "--force" not in text
+    assert "agentweather.pipelines.backup" in text
