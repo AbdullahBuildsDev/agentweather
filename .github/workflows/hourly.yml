@@ -63,12 +63,25 @@ jobs:
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
           HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          # Lets the champion restore fall back to the Hugging Face copy if Hopsworks is down.
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           # Drift response: dispatch the training workflow when drift calls for it.
           RETRAIN_ON_DRIFT: "1"
           GITHUB_TOKEN: ${{ github.token }}
           SNAPSHOT_OUT: snapshot_out/forecast_snapshot.json
           REPORT_STATE: previous/forecast_snapshot.json
           TEAM_ISSUES: "1"
+      # A copy of the buffer and the champions on the Hugging Face Hub, in case Hopsworks is
+      # frozen or lost. It never fails the run: a hub problem is a warning (the step may turn
+      # red after six runs in a row, but the job still passes) and a repeat push commits nothing.
+      - name: Copy the buffer and champions to the Hugging Face Hub
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 10
+        run: python -m agentweather.pipelines.hf_sync push --snapshot snapshot_out/forecast_snapshot.json
+        env:
+          PYTHONPATH: src
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
       # The deployed dashboard reads this file. It lives on a branch of its own, replaced by one
       # commit each hour, so the main history stays free of hourly data.
       - name: Publish the dashboard snapshot

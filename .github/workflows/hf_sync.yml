@@ -1,14 +1,12 @@
-name: Hugging Face copy (manual trial)
+name: Hugging Face copy (check and daily sync)
 # Copies the feature-store buffer and the champion models to the private Hugging Face dataset
 # repository, then checks the copy: that the rows landed, that pushing again changes nothing,
-# and that the champions restore from the hub when Hopsworks is unavailable. It is a trial run
-# by hand. It is not part of the hourly pipeline yet.
-# The push trigger below exists only so the trial can run from its own branch; remove it when
-# the workflow is merged.
+# and that the champions restore from the hub when Hopsworks is unavailable. The hourly
+# workflow does the regular copy; this one is a check to run by hand and a daily safety sync.
 on:
+  schedule:
+    - cron: "20 4 * * *"
   workflow_dispatch: {}
-  push:
-    branches: [hf-secondary]
 permissions:
   contents: read
   actions: read
@@ -46,19 +44,6 @@ jobs:
           PYTHONPATH: src
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
           HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
-      - name: Show the bundle hashes (to compare runs)
-        run: |
-          sha256sum models/artifacts/* | sed 's#models/artifacts/##' | sort -k2
-          python - <<'PY'
-          from pathlib import Path
-          from agentweather.store import model_store
-          folder = Path("models/artifacts")
-          for p in sorted(x for x in folder.rglob("*") if x.is_file()):
-              print("file", p.relative_to(folder), p.stat().st_size)
-          print("bundle digest", model_store.bundle_digest(folder))
-          PY
-        env:
-          PYTHONPATH: src
       - name: Push to the hub
         run: python -m agentweather.pipelines.hf_sync push --seed backup_seed/data/feature_store
         env:

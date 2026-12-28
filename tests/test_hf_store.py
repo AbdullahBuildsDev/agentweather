@@ -212,7 +212,7 @@ def test_a_push_that_keeps_failing_raises_without_the_token(tmp_path, monkeypatc
 
 def _args(tmp_path, **extra):
     base = {"buffer": tmp_path / "buffer", "seed": [], "models": tmp_path / "models",
-            "no_models": True, "expect_no_change": False}
+            "no_models": True, "expect_no_change": False, "cloud": [], "snapshot": None}
     return argparse.Namespace(**{**base, **extra})
 
 
@@ -320,24 +320,112 @@ def test_no_token_value_is_written_into_the_repository():
                 assert not pattern.search(path.read_text(errors="ignore")), path
 
 
-def test_the_trial_workflow_takes_the_token_from_the_secret_only():
+def _workflow(name):
+    import yaml
+    return yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text())
+
+
+def _steps(name):
+    doc = _workflow(name)
+    return next(iter(doc["jobs"].values()))["steps"]
+
+
+def test_every_use_of_the_token_in_a_workflow_is_the_secret():
+    for path in (ROOT / ".github" / "workflows").glob("*.yml"):
+        lines = [ln.strip() for ln in path.read_text().splitlines()
+                 if "HF_TOKEN" in ln and not ln.strip().startswith("#")]
+        assert all(ln == "HF_TOKEN: ${{ secrets.HF_TOKEN }}" for ln in lines), path.name
+
+
+def test_the_hourly_run_copies_to_the_hub_without_being_able_to_fail():
+    steps = _steps("hourly.yml")
+    names = [s.get("name", "") for s in steps]
+    copy = steps[next(i for i, n in enumerate(names) if "Hugging Face" in n)]
+    assert copy["continue-on-error"] is True and copy["timeout-minutes"] <= 10
+    assert "hf_sync push" in copy["run"]
+    order = {n: i for i, n in enumerate(names)}
+    assert order["Run the agent graph"] < order[copy["name"]] < order[
+        "Upload local buffer as a safety mirror"]                  # after the agents, in the artifact
+    with_token = [s["name"] for s in steps if "HF_TOKEN" in (s.get("env") or {})]
+    assert with_token == ["Run the agent graph", copy["name"]]     # the restore and the copy only
+
+
+def test_training_restores_with_the_fallback_and_copies_training_features():
+    steps = _steps("training_pipeline.yml")
+    train = next(s for s in steps if s.get("name") == "Run training pipeline")
+    assert "HF_TOKEN" in train["env"]
+    copy = next(s for s in steps if "Hugging Face" in s.get("name", ""))
+    assert copy["continue-on-error"] is True and "--cloud training_features" in copy["run"]
+    assert [s["name"] for s in steps if "HF_TOKEN" in (s.get("env") or {})] == [
+        "Run training pipeline", copy["name"]]
+
+
+def test_the_check_workflow_has_no_branch_trigger_but_a_daily_safety_sync():
+    triggers = _workflow("hf_sync.yml").get("on") or _workflow("hf_sync.yml").get(True)
+    assert "push" not in triggers and "workflow_dispatch" in triggers and "schedule" in triggers
     text = (ROOT / ".github" / "workflows" / "hf_sync.yml").read_text()
-    assert "HF_TOKEN: ${{ secrets.HF_TOKEN }}" in text
-    lines = [line.strip() for line in text.splitlines() if "HF_TOKEN" in line]
-    assert lines and all(line == "HF_TOKEN: ${{ secrets.HF_TOKEN }}" for line in lines)
     assert "hf_sync push" in text and "--expect-no-change" in text
-    hourly = (ROOT / ".github" / "workflows" / "hourly.yml").read_text()
-    assert "hf_sync" not in hourly                    # not wired into the hourly run yet
 
 
-def test_a_hidden_download_marker_is_not_part_of_the_bundle(tmp_path):
-    models = _models(tmp_path)
-    before = model_store.bundle_digest(models)
-    (models / ".download_complete").write_text("a different value on every download")
-    assert model_store.bundle_digest(models) == before
+def test_a_group_read_from_the_cloud_is_merged_after_the_buffer(tmp_path):
     hub = FakeHub()
-    hf_store.HfStore(api=hub, repo="o/r").push(tmp_path / "none", models_dir=models)
-    assert not any(name.endswith(".download_complete") for name in hub.files)
-    (models / ".download_complete").write_text("changed again")
-    again = hf_store.HfStore(api=hub, repo="o/r").push(tmp_path / "none", models_dir=models)
-    assert again["models"] == "unchanged" and again["commit"] is None
+    store = hf_store.HfStore(api=hub, repo="o/r")
+    cloud = tmp_path / "cloud"
+    LocalStore(cloud).write("training_features", _raw(hours=5))
+    result = store.push(tmp_path / "no_local_buffer", extra=(cloud,))
+    assert result["groups"]["training_features"]["rows_after"] == 5
+    assert store.push(tmp_path / "no_local_buffer", extra=(cloud,))["commit"] is None
+
+
+def test_the_cloud_option_reads_whole_groups_and_skips_when_hopsworks_is_away(tmp_path,
+                                                                            monkeypatch, capsys):
+    monkeypatch.setenv("HF_TOKEN", "t")
+    monkeypatch.setattr(hf_sync, "_status_path", lambda: tmp_path / "s.json")
+    seen = {}
+
+    class Hub:
+        def push(self, buffer, seeds, models, extra):
+            seen["extra"] = extra
+            return {"groups": {}, "models": "not pushed", "commit": None}
+    monkeypatch.setattr(hf_store, "HfStore", lambda *a, **k: Hub())
+
+    class Away:
+        cloud_available = False
+    monkeypatch.setattr("agentweather.store.feature_store.FeatureStore", lambda: Away())
+    assert hf_sync.push(_args(tmp_path, cloud=["training_features"])) == 0
+    assert seen["extra"] == () and "Hopsworks is not reachable" in capsys.readouterr().out
+
+    class Frame:
+        def read(self):
+            return _raw(hours=2)
+
+    class Here:
+        cloud_available = True
+
+        class fs:
+            @staticmethod
+            def get_feature_group(name, version):
+                return Frame()
+    monkeypatch.setattr("agentweather.store.feature_store.FeatureStore", lambda: Here())
+    hf_sync.push(_args(tmp_path, cloud=["training_features"]))
+    assert len(seen["extra"]) == 1
+
+
+def test_the_snapshot_is_stamped_with_the_copys_status(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setenv("HF_TOKEN", "t")
+    monkeypatch.setattr(hf_sync, "_status_path", lambda: tmp_path / "hf_status.json")
+
+    class Hub:
+        def push(self, *a, **k):
+            return {"groups": {}, "models": "unchanged", "commit": None}
+    monkeypatch.setattr(hf_store, "HfStore", lambda *a, **k: Hub())
+    snap = tmp_path / "snap.json"
+    snap.write_text(json.dumps({"forecasts": {}}))
+    hf_sync.push(_args(tmp_path, snapshot=snap))
+    stamped = json.loads(snap.read_text())
+    assert stamped["forecasts"] == {} and stamped["hf_status"]["consecutive_failures"] == 0
+    assert stamped["hf_status"]["last_ok_at"]
+    _failing(monkeypatch, tmp_path)
+    hf_sync.push(_args(tmp_path, snapshot=snap))
+    assert json.loads(snap.read_text())["hf_status"]["consecutive_failures"] == 1

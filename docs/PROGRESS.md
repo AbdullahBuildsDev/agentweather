@@ -601,3 +601,11 @@ value can propagate.
   Hopsworks is unavailable. It is warn-only, token only from `HF_TOKEN`, and runs by hand
   (`hf_sync.yml`) until it has held for a couple of days. Design and rollout are in
   `docs/hf_secondary.md`.
+
+## Hugging Face copy wired into the hourly run
+- The hourly run copies the buffer and the champion bundle to the hub after the agents, in a
+  step that cannot fail the job, and stamps the copy's status into the dashboard snapshot (the
+  Health tab shows the last copy, or a warning after failed runs). The agent and training
+  steps carry the token so the champion restore can fall back to the hub; training also copies
+  the whole `training_features` group. The trial workflow lost its branch trigger and runs by
+  hand or daily.

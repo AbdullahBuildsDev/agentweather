@@ -102,17 +102,19 @@ class HfStore:
     # --- pushing ----------------------------------------------------------------------------
 
     def push(self, buffer_dir: Path, seeds: tuple[Path, ...] = (),
-             models_dir: Path | None = None) -> dict:
+             models_dir: Path | None = None, extra: tuple[Path, ...] = ()) -> dict:
         """Merge the buffer (and the champion bundle) into the hub in one commit.
 
         Tries a few times, since a concurrent push or a network error fails the commit; each
         attempt starts again from the hub's current state. ``seeds`` are folders of older
-        Parquet files used only for a group the hub does not hold yet.
+        Parquet files used only for a group the hub does not hold yet; ``extra`` are further
+        folders merged after the buffer (for groups read from elsewhere, such as the cloud).
         """
         attempts = max(settings.HF_PUSH_ATTEMPTS, 1)
         for attempt in range(1, attempts + 1):
             try:
-                return self._push_once(Path(buffer_dir), tuple(map(Path, seeds)), models_dir)
+                return self._push_once(Path(buffer_dir), tuple(map(Path, seeds)), models_dir,
+                                       tuple(map(Path, extra)))
             except Exception as exc:  # noqa: BLE001 - decide whether to try again
                 if attempt == attempts:
                     raise RuntimeError(scrub(f"{type(exc).__name__}: {exc}")) from None
@@ -124,12 +126,12 @@ class HfStore:
         raise AssertionError("unreachable")
 
     def _push_once(self, buffer_dir: Path, seeds: tuple[Path, ...],
-                   models_dir: Path | None) -> dict:
+                   models_dir: Path | None, extra: tuple[Path, ...] = ()) -> dict:
         from huggingface_hub import CommitOperationAdd, CommitOperationDelete
         head = self.api.repo_info(repo_id=self.repo, repo_type=settings.HF_REPO_TYPE).sha
         result: dict = {"groups": {}, "models": "not pushed", "commit": None}
         ops: list = []
-        folders = [(d, d in seeds) for d in (*seeds, buffer_dir) if d.exists()]
+        folders = [(d, d in seeds) for d in (*seeds, buffer_dir, *extra) if d.exists()]
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
             mirror = LocalStore(tmp_dir / "mirror")

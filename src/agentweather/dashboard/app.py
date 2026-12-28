@@ -478,6 +478,13 @@ def main() -> None:
         elif cloud.get("last_ok_at"):
             st.caption("Last successful Hopsworks write: "
                        f"{pd.to_datetime(cloud['last_ok_at'], utc=True).strftime('%d %b %H:%M')} UTC.")
+        hub = ledger.get("hf_status") or {}
+        if hub.get("consecutive_failures"):
+            st.warning(f"The Hugging Face copy has failed for {hub['consecutive_failures']} "
+                       "hourly run(s) in a row. Hopsworks and the snapshot are unaffected.")
+        elif hub.get("last_ok_at"):
+            st.caption("Last Hugging Face copy: "
+                       f"{pd.to_datetime(hub['last_ok_at'], utc=True).strftime('%d %b %H:%M')} UTC.")
         if errors:
             for err in errors:
                 st.write(f"- {err}")

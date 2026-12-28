@@ -84,6 +84,10 @@ The weather report is written once a day, or sooner when an alert appears that t
 report does not cover; the hourly runs in between reuse it. The daily training run publishes
 its metrics and SHAP files to the `model-reports` branch, which the dashboard reads.
 
+Each hourly run also copies the feature-store buffer and the champion models to a private
+Hugging Face dataset repository (`docs/hf_secondary.md`), in a step that only warns on failure.
+If Hopsworks is unavailable the champions restore from that copy.
+
 ### What drift does
 
 The drift agent checks data drift (PSI against a threshold calibrated on the same season of

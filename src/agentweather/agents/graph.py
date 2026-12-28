@@ -98,6 +98,7 @@ def publish_snapshot(ledger: dict, store: FeatureStore) -> None:
                                                  persist.forecast_rows(ledger)),
         "observed": lambda: snapshot.observed_rows(store.read(settings.FG_RAW)),
         "cloud_status": cloud_status.read,
+        "hf_status": lambda: cloud_status.read(cloud_status.hf_status_path()),
         "activity": lambda: activity.summarize(
             run_log.read_log(settings.FG_AGENT_CALLS, store=store),
             run_log.read_log(settings.FG_FAILURE_LOG, store=store)),

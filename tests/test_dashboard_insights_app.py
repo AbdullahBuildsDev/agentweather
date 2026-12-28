@@ -59,3 +59,20 @@ def test_cards_are_plain_and_the_page_has_five_top_level_tabs(tmp_path, monkeypa
     for label in ("Compare & map", "Trend & accuracy", "Report & alerts", "Data & models",
                   "Monitoring", "EDA", "Drift", "Agent activity", "Health"):
         assert label in labels
+
+
+def test_the_health_tab_reports_the_hugging_face_copy(tmp_path, monkeypatch):
+    base = json.loads(_snapshot(tmp_path).read_text())
+    path = tmp_path / "hf.json"
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setenv("REPORTS_URL", "")
+    monkeypatch.setenv("SNAPSHOT_URL", str(path))
+    for status, expected in (({"consecutive_failures": 0, "last_ok_at": "2026-12-28T12:00:00+00:00"},
+                              "Last Hugging Face copy: 28 Dec 12:00 UTC"),
+                             ({"consecutive_failures": 3}, "failed for 3 hourly run(s)")):
+        path.write_text(json.dumps({**base, "hf_status": status}))
+        st.cache_data.clear()
+        app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=90).run()
+        assert not app.exception
+        text = " ".join(m.value for m in [*app.caption, *app.warning])
+        assert expected in text

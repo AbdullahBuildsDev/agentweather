@@ -29,9 +29,11 @@ a copy made after the normal local write, not a second write path.
 ## Rollout
 1. Trial: `hf_sync.yml` (manual) pushes, pushes again expecting no change, reads the hub back and
    restores the champions as if Hopsworks were down.
-2. After it has held for a couple of days: add the push as the last step of `hourly.yml`
-   (needs `HF_TOKEN` in that step only) and give the training workflow the token for the
-   restore fallback and a push of `training_features` and the new bundle.
+2. Live: `hourly.yml` copies the buffer and the champions after the agents run (a non-blocking
+   step; `HF_TOKEN` is in that step and in the agent step, whose champion restore can fall back
+   to the hub). The training workflow has the token for the same fallback and copies the whole
+   `training_features` group, read from Hopsworks, with the new bundle. `hf_sync.yml` stays as a
+   check to run by hand and a daily safety sync.
 3. After the January reset: the sync back to Hopsworks (below).
 
 ## Design note: syncing Hopsworks from the hub (not built yet)

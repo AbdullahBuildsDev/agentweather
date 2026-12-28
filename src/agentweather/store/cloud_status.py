@@ -18,6 +18,11 @@ def status_path() -> Path:
     return settings.FEATURE_STORE_DIR / "cloud_status.json"
 
 
+def hf_status_path() -> Path:
+    """Where the Hugging Face copy keeps its own count of failed pushes."""
+    return settings.FEATURE_STORE_DIR / "hf_status.json"
+
+
 def read(path: Path | None = None) -> dict:
     """The saved status, or an empty dict when none exists or it cannot be read."""
     try:

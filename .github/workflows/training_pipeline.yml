@@ -29,6 +29,8 @@ jobs:
           PYTHONPATH: src
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
           HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
+          # Lets the champion restore fall back to the Hugging Face copy if Hopsworks is down.
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
       # The dashboard reads these from a branch of their own, replaced by one commit per run.
       - name: Publish the metrics and SHAP files
         if: ${{ success() }}
@@ -45,6 +47,18 @@ jobs:
           git add .
           git commit -q -m "Publish model reports"
           git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" model-reports
+      # training_features is not in the hourly buffer, so the whole group is read from Hopsworks
+      # and copied here with the champion bundle. Warn-only, like the hourly copy.
+      - name: Copy the training features and champions to the Hugging Face Hub
+        if: ${{ success() }}
+        continue-on-error: true
+        timeout-minutes: 10
+        run: python -m agentweather.pipelines.hf_sync push --cloud training_features --buffer no_local_buffer
+        env:
+          PYTHONPATH: src
+          HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+          HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
       - name: Upload champion models and metrics
         if: always()
         uses: actions/upload-artifact@v4
