@@ -46,6 +46,8 @@ jobs:
           PYTHONPATH: src
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
           HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
+      - name: Show the bundle hashes (to compare runs)
+        run: sha256sum models/artifacts/* | sed 's#models/artifacts/##' | sort -k2
       - name: Push to the hub
         run: python -m agentweather.pipelines.hf_sync push --seed backup_seed/data/feature_store
         env:
