@@ -193,6 +193,7 @@ class FeatureStore:
     def _read_batch(self, name: str) -> pd.DataFrame | None:
         local = self.local.read(name)
         if name in LOCAL_FIRST_GROUPS and local is not None and not local.empty:
+            log.info("read '%s' from the local buffer only (batch mode): %d rows", name, len(local))
             return local
         cloud = None
         if self.fs is not None:
@@ -201,7 +202,11 @@ class FeatureStore:
                     name, version=settings.FEATURE_GROUP_VERSION).read()
             except Exception as exc:  # noqa: BLE001 - the local rows alone still serve the run
                 log.warning("Hopsworks read for '%s' failed (%s); using local", name, exc)
-        return union_frames(cloud, local)
+        merged = union_frames(cloud, local)
+        log.info("read '%s' in batch mode: Hopsworks %d rows + local buffer %d rows -> %d",
+                 name, 0 if cloud is None else len(cloud), 0 if local is None else len(local),
+                 0 if merged is None else len(merged))
+        return merged
 
     def _read_cloud_first(self, name: str) -> pd.DataFrame | None:
         if self.fs is not None:

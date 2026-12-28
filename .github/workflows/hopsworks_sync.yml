@@ -3,13 +3,10 @@ name: Hopsworks batch sync (every 3 hours)
 # day. This workflow upserts what the hourly buffer holds into Hopsworks in one batch, keyed on
 # (city, timestamp), so repeating it or overlapping with the last batch changes nothing. It runs
 # apart from the hourly job, so a slow or frozen Hopsworks cannot hold up forecasts or snapshots.
-# The push trigger exists only so the trial can run from its own branch; remove it on merge.
 on:
   schedule:
     - cron: "35 */3 * * *"
   workflow_dispatch: {}
-  push:
-    branches: [hopsworks-batch]
 permissions:
   contents: read
   actions: read

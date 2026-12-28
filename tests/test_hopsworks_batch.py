@@ -321,3 +321,14 @@ def test_the_sync_workflow_runs_every_three_hours_apart_from_the_hourly_job():
     assert "hopsworks_sync --status" in text and "hopsworks-sync-status" in text
     hourly = "\n".join(s.get("run", "") for s in _steps("hourly.yml"))
     assert "pipelines.hopsworks_sync" not in hourly        # the hourly job never runs the batch
+
+
+def test_the_sync_workflow_has_no_branch_trigger_and_the_run_says_where_it_read_from(
+        tmp_path, monkeypatch, caplog):
+    triggers = _workflow("hopsworks_sync.yml").get("on") or _workflow("hopsworks_sync.yml").get(True)
+    assert set(triggers) == {"schedule", "workflow_dispatch"}
+    store = _store(tmp_path, monkeypatch, FakeCloud())
+    store.local.write(settings.FG_LIVE, _rows())
+    with caplog.at_level("INFO"):
+        store.read(settings.FG_LIVE)
+    assert "from the local buffer only (batch mode)" in caplog.text
