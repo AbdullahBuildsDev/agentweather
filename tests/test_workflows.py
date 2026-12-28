@@ -99,3 +99,8 @@ def test_the_backup_workflow_adds_to_the_data_branch_without_forcing():
     text = (WORKFLOWS / "backup.yml").read_text()
     assert "git push origin HEAD:data" in text and "--force" not in text
     assert "agentweather.pipelines.backup" in text
+
+
+def test_the_hourly_job_has_room_for_a_slow_hopsworks_day():
+    job = next(iter(_load("hourly.yml")["jobs"].values()))
+    assert job["timeout-minutes"] >= 90          # runs took 45+ minutes when inserts slowed down
