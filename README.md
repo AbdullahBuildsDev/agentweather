@@ -88,6 +88,9 @@ Each hourly run also copies the feature-store buffer and the champion models to 
 Hugging Face dataset repository (`docs/hf_secondary.md`), in a step that only warns on failure.
 If Hopsworks is unavailable the champions restore from that copy.
 
+The hourly run does not wait on Hopsworks: it writes the local buffer and the Hugging Face copy,
+and `hopsworks_sync.yml` upserts the new rows into Hopsworks every three hours.
+
 ### What drift does
 
 The drift agent checks data drift (PSI against a threshold calibrated on the same season of

@@ -4,6 +4,13 @@ Writes go to the local Parquet store unconditionally (the buffer and fallback) a
 Hopsworks when a connection is available. Reads prefer Hopsworks and fall back to the
 local buffer. Nothing is fabricated: a missing group reads as None, and a cloud error
 degrades to local rather than failing.
+
+Batch mode (``HOPSWORKS_WRITE_MODE=batch``, set by the hourly workflow) changes two things.
+Writes stay local and wait for the periodic sync (``pipelines.hopsworks_sync``), which upserts
+them into Hopsworks in one batch, so the hourly run does not wait on slow cloud inserts. Reads
+then must not trust Hopsworks to be current: ``live_features`` is read from the local buffer
+alone, and every other group is Hopsworks' copy (the long history) merged with the local rows
+(the newest hours), the local ones winning.
 """
 
 from __future__ import annotations
@@ -19,6 +26,37 @@ from agentweather.store import hopsworks_client
 from agentweather.store.local_store import LocalStore
 
 log = logging.getLogger(__name__)
+
+
+# Groups read from the local buffer alone in batch mode: small, rewritten every run, and the
+# forecast must come from the newest rows, which Hopsworks does not hold between batches.
+LOCAL_FIRST_GROUPS = (settings.FG_LIVE,)
+
+
+def batch_mode() -> bool:
+    """True when cloud writes are left to the periodic sync."""
+    return os.getenv("HOPSWORKS_WRITE_MODE", "immediate").strip().lower() == "batch"
+
+
+def _utc(frame: pd.DataFrame) -> pd.DataFrame:
+    out = frame.copy()
+    out["timestamp"] = pd.to_datetime(out["timestamp"], utc=True)
+    return out
+
+
+def union_frames(cloud: pd.DataFrame | None, local: pd.DataFrame | None) -> pd.DataFrame | None:
+    """Rows of both copies, keyed on (city, timestamp), the local row winning a clash."""
+    if cloud is None or cloud.empty:
+        return local if local is None or local.empty else _utc(local)
+    if local is None or local.empty:
+        return _utc(cloud)
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as tmp:
+        merged = LocalStore(Path(tmp))
+        merged.write("g", _utc(cloud))
+        merged.write("g", _utc(local))
+        return merged.read("g")
 
 
 _PERMANENT = ("not compatible with feature group schema", "has the wrong type")
@@ -55,7 +93,7 @@ class FeatureStore:
     def write(self, name: str, frame: pd.DataFrame, description: str = "") -> int:
         """Buffer locally (always) and insert into Hopsworks when available."""
         rows = self.local.write(name, frame)
-        if self.fs is not None:
+        if self.fs is not None and not batch_mode():
             try:
                 self._insert_with_retry(name, frame, description)
             except Exception as exc:  # noqa: BLE001 - keep local copy, don't break the run
@@ -137,7 +175,35 @@ class FeatureStore:
         merged = stored[mask]
         return merged if not merged.empty else frame
 
+    def push_cloud(self, name: str, frame: pd.DataFrame, description: str = "") -> None:
+        """Upsert ``frame`` into the Hopsworks group now (with the retry and type matching).
+
+        Used by the periodic sync. Raises when the cloud rejects the rows, so the caller can
+        count the failure.
+        """
+        if self.fs is None:
+            raise RuntimeError("Hopsworks is not reachable")
+        self._insert_with_retry(name, frame, description)
+
     def read(self, name: str) -> pd.DataFrame | None:
+        if batch_mode():
+            return self._read_batch(name)
+        return self._read_cloud_first(name)
+
+    def _read_batch(self, name: str) -> pd.DataFrame | None:
+        local = self.local.read(name)
+        if name in LOCAL_FIRST_GROUPS and local is not None and not local.empty:
+            return local
+        cloud = None
+        if self.fs is not None:
+            try:
+                cloud = self.fs.get_feature_group(
+                    name, version=settings.FEATURE_GROUP_VERSION).read()
+            except Exception as exc:  # noqa: BLE001 - the local rows alone still serve the run
+                log.warning("Hopsworks read for '%s' failed (%s); using local", name, exc)
+        return union_frames(cloud, local)
+
+    def _read_cloud_first(self, name: str) -> pd.DataFrame | None:
         if self.fs is not None:
             try:
                 return self.fs.get_feature_group(

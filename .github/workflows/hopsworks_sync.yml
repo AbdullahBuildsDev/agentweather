@@ -1,0 +1,62 @@
+name: Hopsworks batch sync (every 3 hours)
+# The hourly run no longer writes to Hopsworks, because cloud inserts take minutes each on a slow
+# day. This workflow upserts what the hourly buffer holds into Hopsworks in one batch, keyed on
+# (city, timestamp), so repeating it or overlapping with the last batch changes nothing. It runs
+# apart from the hourly job, so a slow or frozen Hopsworks cannot hold up forecasts or snapshots.
+# The push trigger exists only so the trial can run from its own branch; remove it on merge.
+on:
+  schedule:
+    - cron: "35 */3 * * *"
+  workflow_dispatch: {}
+  push:
+    branches: [hopsworks-batch]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: hopsworks-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements-agents.txt
+      - name: Restore the latest hourly buffer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list --workflow=hourly.yml --status=success \
+                 -L 1 --json databaseId -q '.[0].databaseId')
+          gh run download "$id" -n feature-buffer-v3 -D data/feature_store/
+      - name: Restore the previous sync status (best effort)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list --workflow=hopsworks_sync.yml --status=success \
+                 -L 1 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
+          if [ -n "$id" ]; then
+            gh run download "$id" -n hopsworks-sync-status -D sync_state/ || true
+          fi
+      - name: Send the new rows to Hopsworks
+        run: |
+          mkdir -p sync_state
+          python -m agentweather.pipelines.hopsworks_sync --status sync_state/hopsworks_sync.json
+        env:
+          PYTHONPATH: src
+          HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+          HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
+      - name: Keep the sync status for the dashboard
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hopsworks-sync-status
+          path: sync_state/hopsworks_sync.json
+          if-no-files-found: ignore
+          retention-days: 14

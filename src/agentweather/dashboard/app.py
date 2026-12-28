@@ -478,6 +478,14 @@ def main() -> None:
         elif cloud.get("last_ok_at"):
             st.caption("Last successful Hopsworks write: "
                        f"{pd.to_datetime(cloud['last_ok_at'], utc=True).strftime('%d %b %H:%M')} UTC.")
+        sync = ledger.get("hopsworks_sync") or {}
+        if sync.get("consecutive_failures"):
+            st.warning(f"The Hopsworks batch sync has failed for {sync['consecutive_failures']} "
+                       "run(s) in a row. Forecasts use the local buffer and are unaffected.")
+        elif sync.get("last_ok_at"):
+            lag = (pd.Timestamp.now(tz="UTC") - pd.to_datetime(sync["last_ok_at"], utc=True))
+            st.caption("Hopsworks is updated in batches every few hours; the last batch was "
+                       f"{int(lag.total_seconds() // 3600)}h ago.")
         hub = ledger.get("hf_status") or {}
         if hub.get("consecutive_failures"):
             st.warning(f"The Hugging Face copy has failed for {hub['consecutive_failures']} "

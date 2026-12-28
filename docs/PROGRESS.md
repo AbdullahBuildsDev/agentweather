@@ -609,3 +609,16 @@ value can propagate.
   steps carry the token so the champion restore can fall back to the hub; training also copies
   the whole `training_features` group. The trial workflow lost its branch trigger and runs by
   hand or daily.
+
+## Hopsworks out of the hourly path
+- Hopsworks inserts took 5 minutes each on a slow day and pushed two hourly runs past their
+  time limit. In batch mode (`HOPSWORKS_WRITE_MODE=batch`, set only by the hourly workflow) a
+  write stays in the local buffer, which also goes to the Hugging Face copy, and a separate
+  workflow (`hopsworks_sync.yml`, every three hours) upserts the buffered rows into Hopsworks in
+  one batch, keyed on city and timestamp. It sends the rows newer than what Hopsworks holds,
+  less 48 hours of overlap, so a repeat changes nothing and a correction to a recent hour still
+  arrives. A freeze or outage is caught up on the next batch.
+- Reads cannot trust Hopsworks to be current in that mode: the forecast reads `live_features`
+  from the local buffer alone (a test proves the cloud is not even asked), and every other group
+  is Hopsworks' history merged with the local rows, the local ones winning.
+- The dashboard's Health tab shows how long ago the last batch ran.

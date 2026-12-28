@@ -24,7 +24,7 @@ from agentweather.dashboard import snapshot
 from agentweather.monitoring import activity, notify
 from agentweather.monitoring import logging as run_log
 from agentweather.store import cloud_status, model_store
-from agentweather.store.feature_store import FeatureStore
+from agentweather.store.feature_store import FeatureStore, batch_mode
 
 
 def build_graph():
@@ -85,6 +85,12 @@ def main() -> None:
     publish_snapshot(ledger, store)
 
 
+def _sync_status() -> dict:
+    """The periodic Hopsworks sync's last status, from the file the workflow fetched."""
+    path = os.getenv("HOPSWORKS_SYNC_STATUS")
+    return cloud_status.read(Path(path)) if path else {}
+
+
 def publish_snapshot(ledger: dict, store: FeatureStore) -> None:
     """Write the dashboard snapshot to ``SNAPSHOT_OUT`` when that is set (the hourly workflow).
 
@@ -97,7 +103,8 @@ def publish_snapshot(ledger: dict, store: FeatureStore) -> None:
         "history": lambda: snapshot.history_rows(store.read(settings.FG_FORECASTS),
                                                  persist.forecast_rows(ledger)),
         "observed": lambda: snapshot.observed_rows(store.read(settings.FG_RAW)),
-        "cloud_status": cloud_status.read,
+        "cloud_status": lambda: {} if batch_mode() else cloud_status.read(),
+        "hopsworks_sync": _sync_status,
         "hf_status": lambda: cloud_status.read(cloud_status.hf_status_path()),
         "activity": lambda: activity.summarize(
             run_log.read_log(settings.FG_AGENT_CALLS, store=store),

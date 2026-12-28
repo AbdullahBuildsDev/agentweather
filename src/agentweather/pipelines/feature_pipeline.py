@@ -23,7 +23,7 @@ from agentweather.data.fetch import fetch_city_recent
 from agentweather.features import engineering
 from agentweather.features.build import build_features
 from agentweather.store import cloud_status
-from agentweather.store.feature_store import FeatureStore
+from agentweather.store.feature_store import FeatureStore, batch_mode
 
 log = logging.getLogger(__name__)
 
@@ -52,8 +52,10 @@ def _write(store: FeatureStore, group: str, frames: list[pd.DataFrame], descript
 
 
 def run(hours: int = RECENT_HOURS) -> dict:
-    store = FeatureStore()
+    batch = batch_mode()           # the hourly run leaves Hopsworks to the periodic sync
+    store = FeatureStore(use_cloud=not batch)
     summary: dict = {
+        "batch": batch,
         "cloud_available": store.cloud_available,
         "cloud_expected": store.cloud_expected,
         "cities": {},
@@ -103,7 +105,9 @@ def main() -> None:
     # published snapshot keep the forecasts correct. It is still reported as a warning, counted
     # across runs, and turns the run red once it has lasted CLOUD_FAIL_ESCALATE_AFTER runs
     # (or at once with HOPSWORKS_STRICT=1).
-    if summary["cloud_expected"]:
+    if summary.get("batch"):
+        print("Hopsworks write deferred to the periodic sync (batch mode).")
+    elif summary["cloud_expected"]:
         cloud_problem = not summary["cloud_available"] or summary["cloud_write_failed"]
         detail = ("login failed" if not summary["cloud_available"]
                   else "an insert failed after retries")

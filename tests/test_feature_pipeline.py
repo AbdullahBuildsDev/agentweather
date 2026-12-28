@@ -42,7 +42,7 @@ def pipeline(monkeypatch):
                 return pd.DataFrame()
             return _recent(city.key, hours)
 
-        monkeypatch.setattr(feature_pipeline, "FeatureStore", lambda: store)
+        monkeypatch.setattr(feature_pipeline, "FeatureStore", lambda **kwargs: store)
         monkeypatch.setattr(feature_pipeline, "fetch_city_recent", fetch)
         return store
     return install

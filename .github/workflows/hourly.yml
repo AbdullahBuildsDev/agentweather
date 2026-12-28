@@ -43,6 +43,9 @@ jobs:
         run: python -m agentweather.pipelines.feature_pipeline
         env:
           PYTHONPATH: src
+          # Hopsworks is updated by its own workflow every few hours; this run writes the local
+          # buffer and the Hugging Face copy only.
+          HOPSWORKS_WRITE_MODE: batch
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
           HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
       - name: Fetch the last published snapshot (for the report schedule)
@@ -53,6 +56,16 @@ jobs:
           mkdir -p previous
           gh api "repos/${{ github.repository }}/contents/forecast_snapshot.json?ref=snapshot" \
             -H "Accept: application/vnd.github.raw" > previous/forecast_snapshot.json || rm -f previous/forecast_snapshot.json
+      - name: Fetch the Hopsworks sync status (best effort)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list --workflow=hopsworks_sync.yml --status=success \
+                 -L 1 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
+          if [ -n "$id" ]; then
+            gh run download "$id" -n hopsworks-sync-status -D sync_state/ || true
+          fi
       # Runs even when ingestion failed: the agents then forecast from the latest stored data
       # and flag it as stale, and the job still ends red because the ingest step failed.
       - name: Run the agent graph
@@ -69,6 +82,10 @@ jobs:
           RETRAIN_ON_DRIFT: "1"
           GITHUB_TOKEN: ${{ github.token }}
           SNAPSHOT_OUT: snapshot_out/forecast_snapshot.json
+          # The forecast reads live_features from the local buffer and the other groups as
+          # Hopsworks' history merged with the buffer, since Hopsworks lags by a few hours.
+          HOPSWORKS_WRITE_MODE: batch
+          HOPSWORKS_SYNC_STATUS: sync_state/hopsworks_sync.json
           REPORT_STATE: previous/forecast_snapshot.json
           TEAM_ISSUES: "1"
       # A copy of the buffer and the champions on the Hugging Face Hub, in case Hopsworks is
