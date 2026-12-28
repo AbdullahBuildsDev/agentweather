@@ -158,12 +158,12 @@ def test_the_champion_bundle_is_pushed_once_and_stale_files_are_removed(tmp_path
     store = hf_store.HfStore(api=hub, repo="o/r")
     models = _models(tmp_path)
     first = store.push(tmp_path / "none", models_dir=models)
-    assert first["models"] == "pushed 2 file(s)" and "models/old_model.joblib" not in hub.files
+    assert first["models"].startswith("pushed 2 file(s)") and "models/old_model.joblib" not in hub.files
     assert {"models/registry.json", "models/lahore_aqi.joblib", "models/bundle.sha256"} <= set(hub.files)
     again = store.push(tmp_path / "none", models_dir=models)
     assert again["models"] == "unchanged" and again["commit"] is None
     (models / "lahore_aqi.joblib").write_text("b")
-    assert store.push(tmp_path / "none", models_dir=models)["models"] == "pushed 2 file(s)"
+    assert store.push(tmp_path / "none", models_dir=models)["models"].startswith("pushed 2 file(s)")
 
 
 def test_champions_restore_from_the_hub_and_match(tmp_path):

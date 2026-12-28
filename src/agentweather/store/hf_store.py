@@ -175,7 +175,8 @@ class HfStore:
         from agentweather.store import model_store
         digest = model_store.bundle_digest(models_dir)
         saved = self._fetch(model_path(DIGEST_FILE), tmp_dir / "dl", head)
-        if saved is not None and saved.read_text().strip() == digest:
+        held = saved.read_text().strip() if saved is not None else None
+        if held == digest:
             return "unchanged", []
         marker = tmp_dir / DIGEST_FILE
         marker.write_text(digest + "\n")
@@ -187,7 +188,8 @@ class HfStore:
                                              revision=head):
             if name.startswith(f"{settings.HF_MODELS_DIR}/") and name not in keep:
                 ops.append(delete(path_in_repo=name))
-        return f"pushed {len(files)} file(s)", ops
+        return (f"pushed {len(files)} file(s) (hub bundle {(held or 'none')[:8]}, "
+                f"local bundle {digest[:8]})"), ops
 
     # --- restoring the champion bundle --------------------------------------------------------
 
