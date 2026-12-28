@@ -169,10 +169,10 @@ class HfStore:
         return result
 
     def _model_operations(self, models_dir: Path, tmp_dir: Path, head: str, add, delete):
-        files = sorted(p for p in models_dir.rglob("*") if p.is_file()) if models_dir.exists() else []
+        from agentweather.store import model_store
+        files = model_store.bundle_files(models_dir) if models_dir.exists() else []
         if not any(p.suffix == ".joblib" for p in files):
             return "no champion files to push", []
-        from agentweather.store import model_store
         digest = model_store.bundle_digest(models_dir)
         saved = self._fetch(model_path(DIGEST_FILE), tmp_dir / "dl", head)
         held = saved.read_text().strip() if saved is not None else None

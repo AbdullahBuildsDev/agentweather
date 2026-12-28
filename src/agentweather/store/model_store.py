@@ -30,10 +30,17 @@ KEEP_VERSIONS = 3                 # registry versions kept after a publish
 PUBLISHED_FILE = "published.json"
 
 
+def bundle_files(folder: Path) -> list[Path]:
+    """The files of a bundle folder, sorted. Hidden files are not part of a bundle: the
+    registry download leaves a marker (``.download_complete``) that differs on every download."""
+    return sorted(p for p in folder.rglob("*") if p.is_file()
+                  and not any(part.startswith(".") for part in p.relative_to(folder).parts))
+
+
 def bundle_digest(folder: Path) -> str:
     """A hash of every file in a bundle folder (names and contents), to tell bundles apart."""
     digest = hashlib.sha256()
-    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+    for path in bundle_files(folder):
         digest.update(str(path.relative_to(folder)).encode())
         digest.update(path.read_bytes())
     return digest.hexdigest()

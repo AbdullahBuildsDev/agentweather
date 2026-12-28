@@ -328,3 +328,16 @@ def test_the_trial_workflow_takes_the_token_from_the_secret_only():
     assert "hf_sync push" in text and "--expect-no-change" in text
     hourly = (ROOT / ".github" / "workflows" / "hourly.yml").read_text()
     assert "hf_sync" not in hourly                    # not wired into the hourly run yet
+
+
+def test_a_hidden_download_marker_is_not_part_of_the_bundle(tmp_path):
+    models = _models(tmp_path)
+    before = model_store.bundle_digest(models)
+    (models / ".download_complete").write_text("a different value on every download")
+    assert model_store.bundle_digest(models) == before
+    hub = FakeHub()
+    hf_store.HfStore(api=hub, repo="o/r").push(tmp_path / "none", models_dir=models)
+    assert not any(name.endswith(".download_complete") for name in hub.files)
+    (models / ".download_complete").write_text("changed again")
+    again = hf_store.HfStore(api=hub, repo="o/r").push(tmp_path / "none", models_dir=models)
+    assert again["models"] == "unchanged" and again["commit"] is None
