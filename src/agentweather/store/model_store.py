@@ -13,6 +13,7 @@ The time of the last publish travels inside the bundle in ``published.json``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import shutil
@@ -27,6 +28,15 @@ log = logging.getLogger(__name__)
 MODEL_BUNDLE = "agentweather_champions"
 KEEP_VERSIONS = 3                 # registry versions kept after a publish
 PUBLISHED_FILE = "published.json"
+
+
+def bundle_digest(folder: Path) -> str:
+    """A hash of every file in a bundle folder (names and contents), to tell bundles apart."""
+    digest = hashlib.sha256()
+    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+        digest.update(str(path.relative_to(folder)).encode())
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
 
 
 def published_age_days(models_dir: Path = settings.MODELS_DIR) -> float | None:
@@ -101,10 +111,40 @@ def load(models_dir: Path = settings.MODELS_DIR) -> str:
     - ``"restored"`` - the latest bundle version was downloaded into ``models_dir``.
     - ``"error"`` - a bundle exists but could not be listed or downloaded; publishing now
       would risk overwriting it with a partial one, so the caller should not publish.
+    - ``"restored_fallback"`` - Hopsworks was ``"offline"`` or ``"error"`` and the whole
+      bundle came from the Hugging Face copy instead (only when ``HF_TOKEN`` is set).
 
     Only an empty version list means "missing"; any other failure (auth, network, a cloud
     error) maps to "error", so a transient problem never masquerades as a first run.
     """
+    outcome = _load_from_hopsworks(models_dir)
+    if outcome in ("offline", "error"):
+        return _restore_from_hub(models_dir, outcome)
+    return outcome
+
+
+def _restore_from_hub(models_dir: Path, outcome: str) -> str:
+    """Hopsworks could not supply the bundle: try the Hugging Face copy, when a token is set.
+
+    ``"restored_fallback"`` means the whole bundle came from the hub, so it is as safe to
+    publish from as a normal restore. Without a token, or if the hub has no bundle either, the
+    Hopsworks outcome stands.
+    """
+    from agentweather.store import hf_store
+    if not hf_store.enabled():
+        return outcome
+    try:
+        restored = hf_store.HfStore().restore_models(models_dir)
+    except Exception as exc:  # noqa: BLE001 - the fallback must never break a run
+        log.warning("Hugging Face fallback failed (%s)", hf_store.scrub(str(exc)))
+        return outcome
+    if restored == "restored":
+        log.warning("Hopsworks was %s; champions restored from the Hugging Face Hub", outcome)
+        return "restored_fallback"
+    return outcome
+
+
+def _load_from_hopsworks(models_dir: Path) -> str:
     project = hopsworks_client.connect()
     if project is None:
         return "offline"

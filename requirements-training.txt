@@ -14,3 +14,5 @@ shap
 # The `python` extra provides the delta-rs reader/writer the non-Spark client needs to
 # read the offline feature groups and write to the model registry.
 hopsworks[python]
+# Fallback source for the champion bundle when Hopsworks is unavailable.
+huggingface_hub

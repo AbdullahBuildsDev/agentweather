@@ -17,7 +17,6 @@ error and nothing is committed.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import logging
 import tarfile
 import tempfile
@@ -106,23 +105,15 @@ def merge_buffer(store: LocalStore, buffer_dir: Path) -> dict[str, int]:
     return held
 
 
-def _bundle_digest(folder: Path) -> str:
-    digest = hashlib.sha256()
-    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
-        digest.update(str(path.relative_to(folder)).encode())
-        digest.update(path.read_bytes())
-    return digest.hexdigest()
-
-
 def refresh_models(root: Path) -> str:
     """Rebuild the model archive when the registry's champion bundle differs from the saved one."""
     from agentweather.store import model_store
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp) / "artifacts"
         outcome = model_store.load(models_dir=folder)
-        if outcome != "restored":
+        if outcome not in ("restored", "restored_fallback"):
             return f"kept the saved archive (registry: {outcome})"
-        digest = _bundle_digest(folder)
+        digest = model_store.bundle_digest(folder)
         marker = root / MODEL_DIGEST
         if marker.exists() and marker.read_text().strip() == digest:
             return "champion models unchanged"

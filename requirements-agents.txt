@@ -11,3 +11,5 @@ scikit-learn
 joblib
 langgraph
 groq
+# Secondary copy of the feature store and champion models on the Hugging Face Hub.
+huggingface_hub

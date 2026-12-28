@@ -292,3 +292,12 @@ CLOUD_FAIL_ESCALATE_AFTER = 6
 # The daily data backup fills hourly gaps in the raw history from Open-Meteo, at most this many
 # hours per run (a longer outage is filled over several runs).
 BACKUP_MAX_FILL_HOURS = 24 * 14
+# Hugging Face Hub copy of the feature store and champion models (a replica, not a second write
+# path). The token is read only from the HF_TOKEN environment variable; HF_REPO_ID overrides the
+# repository. Without a token nothing is pushed.
+HF_REPO_ID = "abdullahmalikk/agentweather-store"
+HF_REPO_TYPE = "dataset"
+HF_FEATURE_DIR = "feature_store"      # feature_store/<group>_v<N>/data.parquet
+HF_MODELS_DIR = "models"              # models/registry.json, models/*.joblib, models/bundle.sha256
+HF_PUSH_ATTEMPTS = 3
+HF_RETRY_WAIT_SECONDS = (5, 20)

@@ -8,3 +8,4 @@ groq
 shap
 pytest
 ruff
+huggingface_hub

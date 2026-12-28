@@ -1,0 +1,78 @@
+name: Hugging Face copy (manual trial)
+# Copies the feature-store buffer and the champion models to the private Hugging Face dataset
+# repository, then checks the copy: that the rows landed, that pushing again changes nothing,
+# and that the champions restore from the hub when Hopsworks is unavailable. It is a trial run
+# by hand. It is not part of the hourly pipeline yet.
+# The push trigger below exists only so the trial can run from its own branch; remove it when
+# the workflow is merged.
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [hf-secondary]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: hf-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements-agents.txt
+      - name: Restore the hourly buffer (best effort)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list --workflow=hourly.yml --status=success \
+                 -L 1 --json databaseId -q '.[0].databaseId')
+          gh run download "$id" -n feature-buffer-v3 -D data/feature_store/
+      - name: Check out the older backup, used to start groups the hub does not hold yet
+        continue-on-error: true
+        run: |
+          git fetch origin data
+          git worktree add backup_seed origin/data
+      - name: Restore the champion models from Hopsworks (best effort)
+        continue-on-error: true
+        run: python -c "from agentweather.store import model_store; print('champion restore:', model_store.load())"
+        env:
+          PYTHONPATH: src
+          HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+          HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
+      - name: Push to the hub
+        run: python -m agentweather.pipelines.hf_sync push --seed backup_seed/data/feature_store
+        env:
+          PYTHONPATH: src
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      - name: Push again, which must change nothing
+        run: python -m agentweather.pipelines.hf_sync push --seed backup_seed/data/feature_store --expect-no-change
+        env:
+          PYTHONPATH: src
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      - name: Show what the hub holds
+        run: python -m agentweather.pipelines.hf_sync verify
+        env:
+          PYTHONPATH: src
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      - name: Restore the champions from the hub, as if Hopsworks were unavailable
+        run: |
+          python -m agentweather.pipelines.hf_sync restore --models /tmp/from_hub --compare models/artifacts
+          python - <<'PY'
+          from pathlib import Path
+          from agentweather.store import model_store
+          outcome = model_store.load(models_dir=Path("/tmp/via_load"))
+          print("model_store.load without Hopsworks:", outcome)
+          assert outcome == "restored_fallback", outcome
+          PY
+        env:
+          PYTHONPATH: src
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HOPSWORKS_API_KEY: ""
+          HOPSWORKS_PROJECT: ""

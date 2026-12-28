@@ -593,3 +593,11 @@ value can propagate.
   models, Monitoring), with EDA, model skill, explainability, drift, agent activity and health
   as inner tabs.
 - The empty accuracy view says how many forecasts are waiting and when the first is scored.
+
+## Hugging Face copy of the feature store and models (trial)
+- Built a replica on a private Hugging Face dataset repository: one Parquet file per feature
+  group and the champion bundle, pushed in a single commit after the local write, with the same
+  merge as the local buffer so a repeat push changes nothing. Champions restore from it when
+  Hopsworks is unavailable. It is warn-only, token only from `HF_TOKEN`, and runs by hand
+  (`hf_sync.yml`) until it has held for a couple of days. Design and rollout are in
+  `docs/hf_secondary.md`.
