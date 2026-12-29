@@ -71,6 +71,7 @@ each training run; the dashboard shows it per city and metric and warns when the
 computed for a different model than the current champion.
 
 ## 4. Issues and fixes
+### 4.1 Data and pipeline problems
 - **Missing precipitation probability.** The Historical Forecast API has no precipitation
   probability for the first months of the three-year window (6,346 of 52,880 rows across both
   cities). Those values are left empty, their source is recorded as `missing` and the row is
@@ -80,15 +81,10 @@ computed for a different model than the current champion.
   left holes in the forecast-sourced metrics. Requests now go in yearly windows with retries
   that honour the wait time, a backfill that cannot fetch a window fails instead of continuing
   with a gap, and a quality check blocks a seed that has too many missing values.
-- **Slow cloud inserts.** Writing many small batches took minutes and timed out. Each group is
-  now written in one insert, with the write time logged; jobs have a 30 minute timeout.
 - **Cloud schema mismatch.** An old buffer restored by the workflow turned two integer
   features into floats, and the cloud group recorded them as double, so later inserts were
   refused. The merge now keeps integer columns, inserts are cast to the types the cloud group
   declares, and the buffer artifact is named by feature group version.
-- **GitHub's own cron is not hourly.** Scheduled runs arrived about every five to six hours.
-  An external scheduler now dispatches the workflow every hour, and the GitHub schedule stays
-  as a fallback in the same concurrency group so they never overlap.
 - **LLM reports that changed numbers.** The report text is checked against the forecast: every
   forecast value must appear, and any number that was not in the facts rejects the text and
   falls back to a template written from the same numbers. Reports are now written daily, or
@@ -98,6 +94,89 @@ computed for a different model than the current champion.
   actually made with the error each was registered with.
 - **A bogus forecast row.** An early run stored a placeholder forecast (all values 1.0). It
   was removed from the forecasts group so it does not enter the trend or the drift scores.
+
+### 4.2 The Hopsworks budget freeze
+**What happened.** The Hopsworks project was created on 19 December and has a monthly compute
+budget of $10. Hopsworks throttles compute at 90% of it and freezes compute at 100%. A warning
+arrived at 80% ($8.19), and on 24 December, five days after the project started, the budget
+was spent ($10.88) and compute was frozen. Stored data is not deleted by a freeze, and the
+budget resets in January.
+
+**Root cause.** The Jobs page of the project listed seven PySpark jobs and nothing else, one
+called `<group>_3_compute_stats` for each feature group. Hopsworks starts a statistics job after
+every insert, and each one ran for about a minute and a half. The hourly run wrote several
+groups, so it started four or five of these jobs every hour. In the first 20 hours after the
+version 3 groups were created the seven jobs ran for 15,500 seconds, about 4.3 hours of Spark
+time. The project never reads those statistics, so this was compute spent on nothing, and these were the only
+jobs the project had.
+
+**What still worked, and what slowed down.** A freeze stops jobs, not storage or queries. Inserts,
+reads through the query service and the model registry kept working, and the statistics jobs
+began to fail within about four seconds. The inserts themselves became slow, from 30 to 90
+seconds each to between 200 and 300 seconds. The hourly run grew from 7 to 10 minutes on 23
+December to 15 to 31 minutes on 25 December, and on 28 December two runs reached the 45 minute
+limit and skipped their snapshot. Two runs on 27 December also failed on a storage error from
+Hopsworks (a Delta log file not found). The time limit of the hourly job was raised from 45
+to 90 minutes as a stopgap.
+
+**Fixes, in the order they were made.**
+1. *Statistics switched off.* New feature groups are created without statistics, and a
+   maintenance command (`pipelines/disable_statistics.py`) applies the same setting to existing
+   groups. Whether the setting applies to groups that already exist was tested before it was
+   used everywhere: statistics were turned off on `live_features` alone, and after the next
+   hourly run its job count stayed at 137 while `raw_observations`, still on, started a new one.
+   Then all seven groups were switched off, and the following runs started no new jobs for any of
+   them. This is what keeps the January budget from being spent again.
+2. *Insert retries and a quieter failure policy.* A cloud insert is tried up to three times with
+   a short wait, except when the rows do not fit the group's schema. A failed cloud write no
+   longer turns the hourly run red. It raises a warning, a counter kept between runs records how
+   many runs in a row have failed, and the run fails only after six in a row, so a lasting
+   outage is still visible.
+3. *A copy that does not depend on Hopsworks.* The `data` branch of the repository held a backup
+   that had stopped on 19 December. A daily workflow now merges the hourly buffer into it, fills
+   any hourly gap from Open-Meteo, refreshes the champion model archive and adds a commit, so
+   earlier backups stay as restore points.
+4. *A Hugging Face replica.* A private Hugging Face dataset repository holds one Parquet file
+   per feature group (`feature_store/<group>_v3/data.parquet`) and the champion bundle
+   (`models/`). The hourly run merges its buffer into those files with the same merge the local
+   buffer uses, in a single commit, so pushing the same rows twice changes nothing. This was
+   checked live: a repeat push made no commit. If Hopsworks cannot supply the champions, they are
+   restored from the hub (`restored_fallback`), which was also checked live with the Hopsworks
+   credentials removed. The token is read only from the `HF_TOKEN` secret, and a failed push is a
+   warning. One bug came up on the way: the registry download leaves a hidden marker file that
+   changes on every download, so an unchanged bundle looked new each time. Hidden files are now
+   left out of the bundle hash.
+5. *Hopsworks taken out of the hourly path.* In batch mode (`HOPSWORKS_WRITE_MODE=batch`, set
+   only by the hourly workflow) a write stays in the local buffer and goes to the Hugging Face
+   copy. A separate workflow upserts the new rows into Hopsworks every three hours, keyed on
+   (city, timestamp). It sends everything newer than what Hopsworks holds, less 48 hours of
+   overlap, so repeating it adds no rows, a correction to a recent hour still arrives, and a
+   freeze or outage is caught up by the next batch. Because Hopsworks now lags by a few hours, the
+   forecast reads `live_features` from the local buffer alone, and a test proves it does not ask
+   the cloud. Other groups are read as Hopsworks' history merged with the newest local rows.
+   After a trial, the sync added 227 rows and left no duplicates in any group.
+6. *Overdue workflows started by the hourly run.* GitHub's own cron proved unreliable here too,
+   as it had for the hourly workflow earlier, when runs came about every five to six hours. The
+   daily backup ran about nine hours late, and none of the first scheduled times of the
+   three-hourly Hopsworks sync produced a run. The hourly run is started on time by an external
+   scheduler, which sends a workflow dispatch request every hour. It now also starts the
+   Hopsworks sync, the backup and the daily training when their last run is older than three, 24
+   and 24 hours. A run of any outcome counts, so a workflow that keeps failing is retried at its
+   own pace.
+
+**Result.** The hourly job fell from 25 to 45 minutes to 2 to 3 minutes, and it no longer waits on
+Hopsworks, so a frozen or slow Hopsworks cannot hold up a forecast or a snapshot. Hopsworks stays
+the primary feature store and model registry, as the brief asks, and receives the same data
+within about four hours. The Hugging Face copy and the `data` branch are replicas, documented
+here as the project's answer to the freeze.
+
+**Limits that remain.** The agents and the daily training still read Hopsworks for the long
+history and the champions, so a Hopsworks outage would shorten the history the drift check sees
+(the local buffer covers only the recent days) and let the champions fall back to the Hugging Face
+copy. Training works on data that is up to about four hours old. The batch sync is slow on its
+own (each insert took about seven minutes during the freeze), which is why it runs apart from the
+hourly job. In hindsight, statistics should have been switched off when the groups were created,
+and the project's compute usage should have been checked after the first day.
 
 ## 5. Agent performance
 - Alert quality - _TODO: fill in from the live window (alerts raised, rules involved, a check
