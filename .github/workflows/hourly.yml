@@ -95,10 +95,21 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 10
-        run: python -m agentweather.pipelines.hf_sync push --snapshot snapshot_out/forecast_snapshot.json
+        run: python -m agentweather.pipelines.hf_sync push --no-models --snapshot snapshot_out/forecast_snapshot.json
         env:
           PYTHONPATH: src
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      # GitHub's own cron can run hours late or not at all, so this run (started on time by the
+      # external scheduler) starts the periodic workflows whose turn has come: the Hopsworks batch
+      # sync, the data backup and the daily training. It only warns on a problem.
+      - name: Start the periodic workflows that are due
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python -m agentweather.pipelines.dispatch_due
+        env:
+          PYTHONPATH: src
+          GITHUB_TOKEN: ${{ github.token }}
       # The deployed dashboard reads this file. It lives on a branch of its own, replaced by one
       # commit each hour, so the main history stays free of hourly data.
       - name: Publish the dashboard snapshot

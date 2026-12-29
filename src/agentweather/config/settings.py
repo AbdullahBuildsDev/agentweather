@@ -300,4 +300,13 @@ HF_REPO_TYPE = "dataset"
 HF_FEATURE_DIR = "feature_store"      # feature_store/<group>_v<N>/data.parquet
 HF_MODELS_DIR = "models"              # models/registry.json, models/*.joblib, models/bundle.sha256
 HF_PUSH_ATTEMPTS = 3
+# GitHub's own cron is best effort and can run hours late or not at all. The hourly run (itself
+# started by an external scheduler) starts any of these workflows that has not run for this
+# many hours, so each one still runs on time. A run of any outcome counts, so a workflow that
+# keeps failing is retried at this pace and not every hour.
+DUE_WORKFLOWS = (
+    ("hopsworks_sync.yml", 3),
+    ("backup.yml", 24),
+    ("training_pipeline.yml", 24),
+)
 HF_RETRY_WAIT_SECONDS = (5, 20)

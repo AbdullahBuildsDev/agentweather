@@ -622,3 +622,12 @@ value can propagate.
   from the local buffer alone (a test proves the cloud is not even asked), and every other group
   is Hopsworks' history merged with the local rows, the local ones winning.
 - The dashboard's Health tab shows how long ago the last batch ran.
+
+## Scheduled workflows started by the hourly run
+- GitHub's own cron ran hours late (the daily backup 9 hours late, the Hopsworks batch sync and the
+  daily Hugging Face check not at all). The hourly run, which an external scheduler starts on
+  time, now starts the Hopsworks batch sync (every 3 hours), the data backup and the daily
+  training (every 24 hours) when their last run is older than that. A run of any outcome counts,
+  so a failing workflow is retried at its own pace. Their own schedules stay as a second trigger.
+- The hourly Hugging Face copy no longer pushes the champion bundle (`--no-models`). Training
+  pushes it after each run, so the two no longer replace each other with different versions.

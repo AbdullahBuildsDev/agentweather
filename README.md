@@ -89,7 +89,9 @@ Hugging Face dataset repository (`docs/hf_secondary.md`), in a step that only wa
 If Hopsworks is unavailable the champions restore from that copy.
 
 The hourly run does not wait on Hopsworks: it writes the local buffer and the Hugging Face copy,
-and `hopsworks_sync.yml` upserts the new rows into Hopsworks every three hours.
+and `hopsworks_sync.yml` upserts the new rows into Hopsworks every three hours. Because GitHub's own
+cron can run hours late, the hourly run also starts the sync, the backup and the daily training when
+they are overdue (`pipelines/dispatch_due.py`).
 
 ### What drift does
 
